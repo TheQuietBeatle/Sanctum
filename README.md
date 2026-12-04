@@ -1,12 +1,18 @@
-# Sanctum navigation module
+﻿# Sanctum navigation module
 
 This clean project implements Person 1's navigation and view-control portion for
 the Library and Relic Room. The controller is independent of GLFW/GLM so it can
 be unit-tested now and connected to those libraries by the application layer.
 
-On Windows, it also includes a small runnable demo window. The demo uses simple
-drawn room furniture and a placeholder sorcerer to make navigation visible; it
-is not a replacement for the final 3D models or renderer.
+It also includes a runnable OpenGL 3.3 demo (GLFW + glad + GLM). The rooms are
+built from placeholder boxes and spheres with simple lighting, and the floor
+uses the PBR maps in `src/textures/floor` (diffuse, normal, roughness) loaded
+with `sanctum::loadTexture` (`src/Texture.cpp`, stb_image). It is not a
+replacement for the final 3D models.
+
+Dependencies: GLFW 3.4 and GLM 1.0.1 are downloaded by CMake on the first
+configure (needs internet once). glad and stb are vendored in `third_party/`.
+Configure with `-DSANCTUM_BUILD_DEMO=OFF` to build only the library and tests.
 
 ## Controls
 
@@ -41,8 +47,8 @@ places it behind the player's shoulder.
 4. An interaction can temporarily call `setCameraOverride(cameraFrame)`;
    call `returnToNavigation()` when it is finished.
 
-The UI expects logical-pixel coordinates with a top-left origin. Convert GLFW's
-bottom-left cursor Y coordinate before calling `viewAt`.
+The UI expects logical-pixel coordinates with a top-left origin, which is what
+`glfwGetCursorPos` already returns (see `onMouseButton` in the demo).
 
 ## Build and test
 
@@ -52,7 +58,8 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-To open the interactive Windows demo after building:
+In Visual Studio, open the `Sanctum` folder, pick `sanctum_navigation_demo.exe`
+as the startup item and press Play. From the command line, after building:
 
 ```powershell
 .\build\sanctum_navigation_demo.exe

@@ -1,5 +1,6 @@
 # CMake output and generated build directories.
 /build/
+/out/
 /cmake-build-*/
 
 # Visual Studio and Windows IDE-generated files.
