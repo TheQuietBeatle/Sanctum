@@ -49,7 +49,11 @@ if(SANCTUM_BUILD_DEMO)
     )
     target_include_directories(sanctum_navigation_demo PRIVATE src third_party/stb)
     target_link_libraries(sanctum_navigation_demo PRIVATE sanctum_navigation glad glfw glm::glm)
-    # Absolute path so textures are found no matter which folder the exe is started from.
-    target_compile_definitions(sanctum_navigation_demo PRIVATE
-        SANCTUM_TEXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src/textures")
+    # Copy floor textures next to the executable so they are loaded via a relative path.
+    add_custom_command(TARGET sanctum_navigation_demo POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/textures"
+            "$<TARGET_FILE_DIR:sanctum_navigation_demo>/textures"
+        COMMENT "Copying floor textures next to sanctum_navigation_demo"
+    )
 endif()

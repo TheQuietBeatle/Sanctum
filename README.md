@@ -19,7 +19,7 @@ Configure with `-DSANCTUM_BUILD_DEMO=OFF` to build only the library and tests.
 | Input | Action |
 | --- | --- |
 | W / A / S / D | Move the player (held movement is elapsed-time based) |
-| Arrow keys | Turn/look in Perspective mode |
+| Arrow keys | Left / Right turn in all views; Up / Down look in Perspective mode |
 | F1 / F2 / F3 / F4 | Top / Front / Side / Perspective |
 | F4 or Perspective button | Enter Perspective; activate again to toggle first-/third-person |
 | Tab | Switch between Library and Relic Room |

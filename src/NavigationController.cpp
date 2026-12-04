@@ -8,22 +8,35 @@ namespace sanctum {
 namespace {
 
 constexpr float pi = 3.14159265358979323846F;
-constexpr float radiansToDegrees = 180.0F / pi;
 constexpr float maxPitchRadians = 1.483529864F; // 85 degrees, just short of looking straight up.
 
-// Room dimensions are world units and should match the geometry in the renderer.
+constexpr float maxDeltaSeconds = 0.05F;
+
+// Room dimensions are world units; extents frame the room while walk* bounds limit movement.
 constexpr SceneLayout libraryLayout{
     {0.0F, 0.0F, 0.0F},
     -9.0F, 9.0F,
     -11.0F, 11.0F,
-    6.0F
+    6.0F,
+    -9.0F, 9.0F,
+    -11.0F, 11.0F,
+    {0.0F, 0.0F, 0.0F},
+    0.0F,
+    0.0F,
+    {0.0F, 0.0F, 0.0F}
 };
 
 constexpr SceneLayout relicRoomLayout{
     {0.0F, 0.0F, 0.0F},
     -8.0F, 8.0F,
-    -9.0F, 9.0F,
-    6.0F
+    -10.0F, 10.0F,
+    7.0F,
+    -5.3F, 5.3F,
+    -7.0F, 9.2F,
+    {0.0F, 0.0F, 8.0F},
+    0.0F,
+    1.0F,
+    {0.0F, 0.0F, 0.0F}
 };
 
 float clampFiniteAspect(float aspectRatio) {
@@ -41,6 +54,28 @@ Vec3 add(Vec3 a, Vec3 b) {
 
 Vec3 scale(Vec3 value, float amount) {
     return {value.x * amount, value.y * amount, value.z * amount};
+}
+
+Vec3 cross(Vec3 a, Vec3 b) {
+    return {
+        a.y * b.z - a.z * b.y,
+        a.z * b.x - a.x * b.z,
+        a.x * b.y - a.y * b.x
+    };
+}
+
+float dot(Vec3 a, Vec3 b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+Vec3 rotateAroundAxis(Vec3 v, Vec3 unitAxis, float angleRadians) {
+    // Rodrigues' rotation formula around `unitAxis`.
+    const float c = std::cos(angleRadians);
+    const float s = std::sin(angleRadians);
+    const Vec3 term1 = scale(v, c);
+    const Vec3 term2 = scale(cross(unitAxis, v), s);
+    const Vec3 term3 = scale(unitAxis, dot(unitAxis, v) * (1.0F - c));
+    return add(add(term1, term2), term3);
 }
 
 Vec3 forwardFor(float yaw, float pitch) {
@@ -77,7 +112,13 @@ CameraFrame orthographicCamera(Vec3 eye, Vec3 target, Vec3 up,
 } // namespace
 
 NavigationController::NavigationController(NavigationConfig config)
-    : config_(config), playerPosition_(libraryLayout.center) {
+    : config_(config),
+      playerPosition_(libraryLayout.spawnPosition),
+      playerYawRadians_(libraryLayout.spawnYawRadians),
+      savedSceneStates_{{
+          {libraryLayout.spawnPosition, libraryLayout.spawnYawRadians},
+          {relicRoomLayout.spawnPosition, relicRoomLayout.spawnYawRadians}
+      }} {
     // Invalid speeds would make movement unpredictable, so reject them up front.
     if (!std::isfinite(config_.moveSpeed) || config_.moveSpeed < 0.0F ||
         !std::isfinite(config_.turnSpeedRadiansPerSecond) ||
@@ -86,6 +127,7 @@ NavigationController::NavigationController(NavigationConfig config)
         config_.pitchSpeedRadiansPerSecond < 0.0F) {
         throw std::invalid_argument("Navigation speeds must be finite and non-negative.");
     }
+    snapThirdPersonEye();
 }
 
 void NavigationController::onKey(Key key, bool isDown) {
@@ -103,29 +145,30 @@ void NavigationController::onKey(Key key, bool isDown) {
 
     switch (key) {
     // The app maps actual keyboard keys to these abstract navigation commands.
+    // While an interaction override is active, ignore view/scene/reset keys so it isn't cancelled.
     case Key::Top:
-        activateView(ViewMode::Top);
+        if (!cameraOverride_) activateView(ViewMode::Top);
         break;
     case Key::Front:
-        activateView(ViewMode::Front);
+        if (!cameraOverride_) activateView(ViewMode::Front);
         break;
     case Key::Side:
-        activateView(ViewMode::Side);
+        if (!cameraOverride_) activateView(ViewMode::Side);
         break;
     case Key::Perspective:
-        activateView(ViewMode::Perspective);
+        if (!cameraOverride_) activateView(ViewMode::Perspective);
         break;
     case Key::ToggleScene:
-        toggleScene();
+        if (!cameraOverride_) toggleScene();
         break;
     case Key::Library:
-        selectScene(SceneId::Library);
+        if (!cameraOverride_) selectScene(SceneId::Library);
         break;
     case Key::RelicRoom:
-        selectScene(SceneId::RelicRoom);
+        if (!cameraOverride_) selectScene(SceneId::RelicRoom);
         break;
     case Key::ReturnToNavigation:
-        returnToNavigation();
+        if (!cameraOverride_) returnToNavigation();
         break;
     default:
         break;
@@ -133,22 +176,28 @@ void NavigationController::onKey(Key key, bool isDown) {
 }
 
 void NavigationController::update(float deltaSeconds) {
+    hitBoundaryThisFrame_ = false;
     // The caller supplies elapsed seconds since the previous frame.
     if (!std::isfinite(deltaSeconds) || deltaSeconds <= 0.0F) {
         return;
     }
+    deltaSeconds = std::min(deltaSeconds, maxDeltaSeconds);
 
-    if (view_ == ViewMode::Perspective && !cameraOverride_) {
-        // Arrows rotate the player-following camera only in Perspective mode.
+    if (!cameraOverride_) {
+        // Arrows rotate player yaw in every view; pitch only applies in Perspective.
+        // Because forwardFor(yaw, 0) = (-sin(yaw), 0, -cos(yaw)), decreasing yaw turns right (+X).
         const float turnInput = static_cast<float>(keyDown(Key::ArrowRight)) -
                                 static_cast<float>(keyDown(Key::ArrowLeft));
-        const float pitchInput = static_cast<float>(keyDown(Key::ArrowUp)) -
-                                 static_cast<float>(keyDown(Key::ArrowDown));
-        playerYawRadians_ += turnInput * config_.turnSpeedRadiansPerSecond * deltaSeconds;
+        playerYawRadians_ -= turnInput * config_.turnSpeedRadiansPerSecond * deltaSeconds;
         playerYawRadians_ = std::remainder(playerYawRadians_, 2.0F * pi);
-        viewPitchRadians_ = std::clamp(
-            viewPitchRadians_ + pitchInput * config_.pitchSpeedRadiansPerSecond * deltaSeconds,
-            -maxPitchRadians, maxPitchRadians);
+
+        if (view_ == ViewMode::Perspective) {
+            const float pitchInput = static_cast<float>(keyDown(Key::ArrowUp)) -
+                                     static_cast<float>(keyDown(Key::ArrowDown));
+            viewPitchRadians_ = std::clamp(
+                viewPitchRadians_ + pitchInput * config_.pitchSpeedRadiansPerSecond * deltaSeconds,
+                -maxPitchRadians, maxPitchRadians);
+        }
     }
 
     if (cameraOverride_) {
@@ -162,27 +211,35 @@ void NavigationController::update(float deltaSeconds) {
     const float rightInput = static_cast<float>(keyDown(Key::D)) -
                              static_cast<float>(keyDown(Key::A));
     const float magnitude = std::sqrt(forwardInput * forwardInput + rightInput * rightInput);
-    if (magnitude == 0.0F) {
-        return;
+    if (magnitude > 0.0F) {
+        // Project movement onto the player's forward and right directions.
+        const float forwardX = -std::sin(playerYawRadians_);
+        const float forwardZ = -std::cos(playerYawRadians_);
+        const float rightX = std::cos(playerYawRadians_);
+        const float rightZ = -std::sin(playerYawRadians_);
+        // Normalize diagonals so holding W and D is not faster than holding only W.
+        const float distance = config_.moveSpeed * deltaSeconds / std::max(1.0F, magnitude);
+
+        playerPosition_.x += (forwardX * forwardInput + rightX * rightInput) * distance;
+        playerPosition_.z += (forwardZ * forwardInput + rightZ * rightInput) * distance;
+        hitBoundaryThisFrame_ = clampPlayerToScene();
     }
 
-    // Project movement onto the player's forward and right directions.
-    const float forwardX = -std::sin(playerYawRadians_);
-    const float forwardZ = -std::cos(playerYawRadians_);
-    const float rightX = std::cos(playerYawRadians_);
-    const float rightZ = -std::sin(playerYawRadians_);
-    // Normalize diagonals so holding W and D is not faster than holding only W.
-    const float distance = config_.moveSpeed * deltaSeconds / std::max(1.0F, magnitude);
-
-    playerPosition_.x += (forwardX * forwardInput + rightX * rightInput) * distance;
-    playerPosition_.z += (forwardZ * forwardInput + rightZ * rightInput) * distance;
-    clampPlayerToScene();
+    if (view_ == ViewMode::Perspective &&
+        perspectiveStyle_ == PerspectiveStyle::ThirdPerson) {
+        const Vec3 targetEye = desiredThirdPersonEye();
+        const float alpha = 1.0F - std::exp(-10.0F * deltaSeconds);
+        smoothedThirdPersonEye_.x += (targetEye.x - smoothedThirdPersonEye_.x) * alpha;
+        smoothedThirdPersonEye_.y += (targetEye.y - smoothedThirdPersonEye_.y) * alpha;
+        smoothedThirdPersonEye_.z += (targetEye.z - smoothedThirdPersonEye_.z) * alpha;
+    }
 }
 
 void NavigationController::selectView(ViewMode view) {
     // Force a view and clear any camera cut that might otherwise override it.
     view_ = view;
     cameraOverride_.reset();
+    snapThirdPersonEye();
 }
 
 void NavigationController::activateView(ViewMode view) {
@@ -190,15 +247,28 @@ void NavigationController::activateView(ViewMode view) {
     if (view == ViewMode::Perspective && view_ == ViewMode::Perspective) {
         switchPerspectiveStyle();
         cameraOverride_.reset();
+        snapThirdPersonEye();
         return;
     }
     selectView(view);
 }
 
 void NavigationController::selectScene(SceneId scene) {
-    // Room bounds differ, so clamp the current player position after a scene change.
+    if (scene == scene_) {
+        return;
+    }
+    const auto indexFor = [](SceneId id) -> std::size_t {
+        return id == SceneId::Library ? 0U : 1U;
+    };
+    savedSceneStates_[indexFor(scene_)] = {playerPosition_, playerYawRadians_};
     scene_ = scene;
+    const ScenePlayerState& restored = savedSceneStates_[indexFor(scene_)];
+    playerPosition_ = restored.position;
+    playerYawRadians_ = restored.yawRadians;
+    cameraOverride_.reset();
+    hitBoundaryThisFrame_ = false;
     clampPlayerToScene();
+    snapThirdPersonEye();
 }
 
 void NavigationController::toggleScene() {
@@ -209,6 +279,9 @@ void NavigationController::toggleScene() {
 void NavigationController::setCameraOverride(std::optional<CameraFrame> camera) {
     // Supplying a frame enables a cutaway; nullopt removes the temporary camera.
     cameraOverride_ = camera;
+    if (!cameraOverride_) {
+        snapThirdPersonEye();
+    }
 }
 
 void NavigationController::returnToNavigation() {
@@ -216,6 +289,35 @@ void NavigationController::returnToNavigation() {
     cameraOverride_.reset();
     view_ = ViewMode::Perspective;
     perspectiveStyle_ = PerspectiveStyle::ThirdPerson;
+    snapThirdPersonEye();
+}
+
+void NavigationController::setCameraShake(Vec3 offset, float rollRadians) {
+    if (!std::isfinite(offset.x) || !std::isfinite(offset.y) ||
+        !std::isfinite(offset.z) || !std::isfinite(rollRadians)) {
+        shakeOffset_ = {};
+        shakeRollRadians_ = 0.0F;
+        return;
+    }
+    shakeOffset_ = offset;
+    shakeRollRadians_ = rollRadians;
+}
+
+RoomCutaway NavigationController::cutaway() const {
+    if (cameraOverride_) {
+        return {};
+    }
+    switch (view_) {
+    case ViewMode::Top:
+        return {true, false, false};
+    case ViewMode::Front:
+        return {false, true, false};
+    case ViewMode::Side:
+        return {false, false, true};
+    case ViewMode::Perspective:
+        break;
+    }
+    return {};
 }
 
 const SceneLayout& NavigationController::sceneLayout() const {
@@ -235,13 +337,38 @@ const SceneLayout& NavigationController::layoutFor(SceneId scene) {
 
 CameraFrame NavigationController::camera(float viewportAspectRatio) const {
     // Scripted camera takes priority; otherwise choose player-following or fixed framing.
+    CameraFrame frame;
     if (cameraOverride_) {
-        return *cameraOverride_;
+        frame = *cameraOverride_;
+    } else if (view_ == ViewMode::Perspective) {
+        frame = perspectiveCamera();
+    } else {
+        frame = fixedCamera(viewportAspectRatio);
     }
-    if (view_ == ViewMode::Perspective) {
-        return perspectiveCamera();
+
+    if (shakeOffset_.x != 0.0F || shakeOffset_.y != 0.0F || shakeOffset_.z != 0.0F) {
+        frame.eye = add(frame.eye, shakeOffset_);
+        frame.target = add(frame.target, shakeOffset_);
     }
-    return fixedCamera(viewportAspectRatio);
+
+    if (shakeRollRadians_ != 0.0F) {
+        const Vec3 viewDir{
+            frame.target.x - frame.eye.x,
+            frame.target.y - frame.eye.y,
+            frame.target.z - frame.eye.z
+        };
+        const float len = std::sqrt(dot(viewDir, viewDir));
+        if (len > 1e-6F) {
+            const Vec3 unitView = scale(viewDir, 1.0F / len);
+            frame.up = rotateAroundAxis(frame.up, unitView, shakeRollRadians_);
+            const float upLen = std::sqrt(dot(frame.up, frame.up));
+            if (upLen > 1e-6F) {
+                frame.up = scale(frame.up, 1.0F / upLen);
+            }
+        }
+    }
+
+    return frame;
 }
 
 bool NavigationController::keyDown(Key key) const {
@@ -255,12 +382,35 @@ void NavigationController::setKeyDown(Key key, bool isDown) {
     }
 }
 
-void NavigationController::clampPlayerToScene() {
-    // Keep the player on the floor and clamp horizontal coordinates to this room.
+bool NavigationController::clampPlayerToScene() {
+    // Keep the player on the floor and clamp horizontal coordinates to walkable limits.
     const SceneLayout& layout = sceneLayout();
-    playerPosition_.x = std::clamp(playerPosition_.x, layout.minX, layout.maxX);
-    playerPosition_.z = std::clamp(playerPosition_.z, layout.minZ, layout.maxZ);
+    const float initialX = playerPosition_.x;
+    const float initialZ = playerPosition_.z;
+
+    playerPosition_.x = std::clamp(playerPosition_.x, layout.walkMinX, layout.walkMaxX);
+    playerPosition_.z = std::clamp(playerPosition_.z, layout.walkMinZ, layout.walkMaxZ);
+
+    if (layout.obstacleRadius > 0.0F) {
+        const float dx = playerPosition_.x - layout.obstacleCenter.x;
+        const float dz = playerPosition_.z - layout.obstacleCenter.z;
+        const float distSq = dx * dx + dz * dz;
+        const float radius = layout.obstacleRadius;
+        if (distSq < radius * radius) {
+            const float dist = std::sqrt(distSq);
+            if (dist > 1e-5F) {
+                playerPosition_.x = layout.obstacleCenter.x + (dx / dist) * radius;
+                playerPosition_.z = layout.obstacleCenter.z + (dz / dist) * radius;
+            } else {
+                playerPosition_.z = layout.obstacleCenter.z + radius;
+            }
+            playerPosition_.x = std::clamp(playerPosition_.x, layout.walkMinX, layout.walkMaxX);
+            playerPosition_.z = std::clamp(playerPosition_.z, layout.walkMinZ, layout.walkMaxZ);
+        }
+    }
+
     playerPosition_.y = layout.center.y;
+    return playerPosition_.x != initialX || playerPosition_.z != initialZ;
 }
 
 void NavigationController::switchPerspectiveStyle() {
@@ -301,10 +451,28 @@ CameraFrame NavigationController::fixedCamera(float aspectRatio) const {
     return perspectiveCamera();
 }
 
+Vec3 NavigationController::desiredThirdPersonEye() const {
+    const SceneLayout& layout = sceneLayout();
+    const Vec3 horizontalForward = forwardFor(playerYawRadians_, 0.0F);
+    // Right is 90 degrees clockwise from forward = (-sin(yaw), 0, -cos(yaw)) when seen from +Y.
+    const Vec3 right{std::cos(playerYawRadians_), 0.0F, -std::sin(playerYawRadians_)};
+    Vec3 eye = add(add(playerPosition_, scale(horizontalForward, -3.2F)),
+                   add(scale(right, 0.45F), {0.0F, 2.25F, 0.0F}));
+    constexpr float wallMargin = 0.25F;
+    eye.x = std::clamp(eye.x, layout.minX + wallMargin, layout.maxX - wallMargin);
+    eye.z = std::clamp(eye.z, layout.minZ + wallMargin, layout.maxZ - wallMargin);
+    eye.y = std::max(eye.y, layout.center.y + 0.5F);
+    return eye;
+}
+
+void NavigationController::snapThirdPersonEye() {
+    smoothedThirdPersonEye_ = desiredThirdPersonEye();
+}
+
 CameraFrame NavigationController::perspectiveCamera() const {
     // Camera direction shares player yaw, so turning also changes movement direction.
-    const Vec3 horizontalForward = forwardFor(playerYawRadians_, 0.0F);
     const Vec3 lookDirection = forwardFor(playerYawRadians_, viewPitchRadians_);
+    const Vec3 right{std::cos(playerYawRadians_), 0.0F, -std::sin(playerYawRadians_)};
     const Vec3 eyeHeight{0.0F, 1.65F, 0.0F};
     CameraFrame result;
     result.orthographic = false;
@@ -315,11 +483,8 @@ CameraFrame NavigationController::perspectiveCamera() const {
         result.eye = add(playerPosition_, eyeHeight);
         result.target = add(result.eye, scale(lookDirection, 8.0F));
     } else {
-        // Third-person camera trails behind and above the player, offset over one shoulder.
-        const Vec3 behind = scale(horizontalForward, -3.2F);
-        const Vec3 shoulder{0.45F, 2.25F, 0.0F};
-        result.eye = add(add(playerPosition_, behind), shoulder);
-        result.target = add(add(playerPosition_, {0.0F, 1.25F, 0.0F}),
+        result.eye = smoothedThirdPersonEye_;
+        result.target = add(add(playerPosition_, add(scale(right, 0.25F), {0.0F, 1.35F, 0.0F})),
                             scale(lookDirection, 8.0F));
     }
     return result;

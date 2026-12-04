@@ -9,7 +9,6 @@ namespace {
 constexpr float margin = 16.0F;
 constexpr float gap = 8.0F;
 constexpr float buttonHeight = 36.0F;
-constexpr float labelPadding = 24.0F;
 constexpr float labelTopOffset = 11.0F;
 constexpr Color inactiveColor{0.10F, 0.07F, 0.16F, 0.92F};
 constexpr Color activeColor{0.39F, 0.22F, 0.62F, 0.98F};

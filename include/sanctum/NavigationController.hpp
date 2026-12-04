@@ -56,11 +56,19 @@ enum class Key {
 
 struct SceneLayout {
     Vec3 center; // World-space point the fixed cameras look toward.
-    float minX{}; // Left boundary the player is allowed to reach.
-    float maxX{}; // Right boundary the player is allowed to reach.
-    float minZ{}; // Back boundary in world space.
-    float maxZ{}; // Front boundary in world space.
-    float height{}; // Approximate wall height, used to aim fixed cameras.
+    float minX{}; // Left room extent in world space (used for fixed-camera framing).
+    float maxX{}; // Right room extent in world space.
+    float minZ{}; // Back (-Z) room extent in world space.
+    float maxZ{}; // Front (+Z) room extent in world space.
+    float height{}; // Wall height, used to aim fixed cameras.
+    float walkMinX{}; // Left walkable limit for the player.
+    float walkMaxX{}; // Right walkable limit for the player.
+    float walkMinZ{}; // North (-Z) walkable limit for the player.
+    float walkMaxZ{}; // South (+Z) walkable limit for the player.
+    Vec3 spawnPosition{}; // Default player spawn position in this scene.
+    float spawnYawRadians{}; // Default player facing in radians (0 faces -Z).
+    float obstacleRadius{}; // Optional circular obstacle radius (> 0 enables push-out).
+    Vec3 obstacleCenter{}; // World-space center of the circular obstacle.
 };
 
 struct CameraFrame {
@@ -71,6 +79,13 @@ struct CameraFrame {
     float verticalFieldOfViewDegrees{60.0F}; // Used by perspective projection.
     float orthographicHalfWidth{}; // Half of the visible horizontal span for fixed views.
     float orthographicHalfHeight{}; // Half of the visible vertical span for fixed views.
+};
+
+// Tells the renderer which enclosing room faces to omit in fixed orthographic views.
+struct RoomCutaway {
+    bool hideCeiling{};
+    bool hideFrontWall{}; // +Z wall
+    bool hideRightWall{}; // +X wall
 };
 
 struct NavigationConfig {
@@ -104,6 +119,8 @@ public:
     // navigation. Calling this with nullopt or returnToNavigation restores player control.
     void setCameraOverride(std::optional<CameraFrame> camera);
     void returnToNavigation();
+    // Optional camera shake (e.g. horror mode), applied on top of any active camera.
+    void setCameraShake(Vec3 offset, float rollRadians);
 
     // Read-only state getters are used by the renderer and HUD.
     [[nodiscard]] SceneId scene() const { return scene_; }
@@ -111,6 +128,9 @@ public:
     [[nodiscard]] PerspectiveStyle perspectiveStyle() const { return perspectiveStyle_; }
     [[nodiscard]] Vec3 playerPosition() const { return playerPosition_; }
     [[nodiscard]] float playerYawRadians() const { return playerYawRadians_; }
+    [[nodiscard]] bool hitBoundaryThisFrame() const { return hitBoundaryThisFrame_; }
+    [[nodiscard]] bool hasCameraOverride() const { return cameraOverride_.has_value(); }
+    [[nodiscard]] RoomCutaway cutaway() const;
     [[nodiscard]] const SceneLayout& sceneLayout() const;
     [[nodiscard]] CameraFrame camera(float viewportAspectRatio) const;
 
@@ -122,10 +142,17 @@ private:
 
     [[nodiscard]] bool keyDown(Key key) const;
     void setKeyDown(Key key, bool isDown);
-    void clampPlayerToScene();
+    bool clampPlayerToScene();
     void switchPerspectiveStyle();
     [[nodiscard]] CameraFrame fixedCamera(float aspectRatio) const;
     [[nodiscard]] CameraFrame perspectiveCamera() const;
+    [[nodiscard]] Vec3 desiredThirdPersonEye() const;
+    void snapThirdPersonEye();
+
+    struct ScenePlayerState {
+        Vec3 position{};
+        float yawRadians{};
+    };
 
     NavigationConfig config_; // Speeds are configurable without changing movement code.
     SceneId scene_{SceneId::Library};
@@ -134,6 +161,11 @@ private:
     Vec3 playerPosition_{}; // Player's ground position; y is set from the room center.
     float playerYawRadians_{}; // Horizontal facing direction, in radians.
     float viewPitchRadians_{}; // Vertical look angle, in radians.
+    bool hitBoundaryThisFrame_{}; // True on frames when clamping or push-out adjusts position.
+    Vec3 smoothedThirdPersonEye_{};
+    Vec3 shakeOffset_{};
+    float shakeRollRadians_{};
+    std::array<ScenePlayerState, 2> savedSceneStates_{};
     std::array<bool, keyCount> keysDown_{}; // Held-key state makes movement continuous.
     std::optional<CameraFrame> cameraOverride_; // Temporary close-up or scripted camera.
 };

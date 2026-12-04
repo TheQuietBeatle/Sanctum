@@ -19,13 +19,10 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
-
-#ifndef SANCTUM_TEXTURE_DIR
-#define SANCTUM_TEXTURE_DIR "src/textures"
-#endif
 
 namespace {
 
@@ -48,6 +45,10 @@ constexpr float pi = 3.14159265358979323846F;
 NavigationController navigation;
 ViewOverlay viewOverlay;
 std::array<bool, 4> movementKeys{}; // W, A, S, D states, in that order.
+// Physical framebuffer size in pixels (updated by glfwSetFramebufferSizeCallback).
+int gFramebufferWidth = 0;
+int gFramebufferHeight = 0;
+bool gRendererReady = false;
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -98,7 +99,7 @@ vec3 lightSurface(vec3 N, vec3 P, vec3 albedo, float rough) {
     color += shade(N, V, normalize(uSunDir), uSunColor, albedo, rough);
     for (int i = 0; i < uLightCount; ++i) {
         vec3 toLight = uLightPos[i] - P;
-        float d = length(toLight);
+        float d = max(length(toLight), 0.0001);
         float attenuation = 1.0 / (1.0 + 0.09 * d + 0.032 * d * d);
         color += shade(N, V, toLight / d, uLightColor[i] * attenuation, albedo, rough);
     }
@@ -314,7 +315,8 @@ Mesh createSphere(int slices = 32, int stacks = 18) {
         for (int j = 0; j < slices; ++j) {
             const auto a = static_cast<unsigned>(i * (slices + 1) + j);
             const auto b = a + static_cast<unsigned>(slices + 1);
-            indices.insert(indices.end(), {a, b, a + 1, a + 1, b, b + 1});
+            // Counter-clockwise winding when viewed from outside the sphere.
+            indices.insert(indices.end(), {a, a + 1, b, a + 1, b + 1, b});
         }
     }
     return createMesh(vertices, indices);
@@ -335,17 +337,43 @@ struct PointLight {
     glm::vec3 color;
 };
 
+struct FrameUniforms {
+    GLint uView{-1};
+    GLint uProj{-1};
+    GLint uCamPos{-1};
+    GLint uSunDir{-1};
+    GLint uSunColor{-1};
+    GLint uAmbient{-1};
+    GLint uLightCount{-1};
+    GLint uLightPos{-1};
+    GLint uLightColor{-1};
+
+    void cache(GLuint program) {
+        uView = glGetUniformLocation(program, "uView");
+        uProj = glGetUniformLocation(program, "uProj");
+        uCamPos = glGetUniformLocation(program, "uCamPos");
+        uSunDir = glGetUniformLocation(program, "uSunDir");
+        uSunColor = glGetUniformLocation(program, "uSunColor");
+        uAmbient = glGetUniformLocation(program, "uAmbient");
+        uLightCount = glGetUniformLocation(program, "uLightCount");
+        uLightPos = glGetUniformLocation(program, "uLightPos[0]");
+        uLightColor = glGetUniformLocation(program, "uLightColor[0]");
+    }
+};
+
 // Everything both shaders need once per frame: camera matrices and the room's lights.
 struct FrameData {
     glm::mat4 view{1.0F};
     glm::mat4 proj{1.0F};
     glm::vec3 camPos{};
-    std::vector<PointLight> lights;
+    const PointLight* lights{};
+    std::size_t lightCount{};
     glm::vec3 sunColor{};
     glm::vec3 ambient{};
 };
 
-FrameData makeFrame(const CameraFrame& camera, float aspect, std::vector<PointLight> lights,
+template <std::size_t N>
+FrameData makeFrame(const CameraFrame& camera, float aspect, const std::array<PointLight, N>& lights,
                     glm::vec3 sunColor, glm::vec3 ambient) {
     FrameData frame;
     frame.view = glm::lookAt(toGlm(camera.eye), toGlm(camera.target), toGlm(camera.up));
@@ -358,47 +386,49 @@ FrameData makeFrame(const CameraFrame& camera, float aspect, std::vector<PointLi
                                       aspect, 0.05F, 200.0F);
     }
     frame.camPos = toGlm(camera.eye);
-    frame.lights = std::move(lights);
+    frame.lights = lights.data();
+    frame.lightCount = N;
     frame.sunColor = sunColor;
     frame.ambient = ambient;
     return frame;
 }
 
-// Binds `program` and uploads the per-frame uniforms (uView, uProj, uCamPos, sun, light arrays).
-void applyFrame(GLuint program, const FrameData& frame) {
+// Binds `program` and uploads the per-frame uniforms using cached locations.
+void applyFrame(GLuint program, const FrameUniforms& uniforms, const FrameData& frame) {
     glUseProgram(program);
-    auto loc = [program](const char* name) { return glGetUniformLocation(program, name); };
-    glUniformMatrix4fv(loc("uView"), 1, GL_FALSE, glm::value_ptr(frame.view));
-    glUniformMatrix4fv(loc("uProj"), 1, GL_FALSE, glm::value_ptr(frame.proj));
-    glUniform3fv(loc("uCamPos"), 1, glm::value_ptr(frame.camPos));
+    glUniformMatrix4fv(uniforms.uView, 1, GL_FALSE, glm::value_ptr(frame.view));
+    glUniformMatrix4fv(uniforms.uProj, 1, GL_FALSE, glm::value_ptr(frame.proj));
+    glUniform3fv(uniforms.uCamPos, 1, glm::value_ptr(frame.camPos));
 
     const glm::vec3 sunDir = glm::normalize(glm::vec3(0.35F, 1.0F, 0.55F));
-    glUniform3fv(loc("uSunDir"), 1, glm::value_ptr(sunDir));
-    glUniform3fv(loc("uSunColor"), 1, glm::value_ptr(frame.sunColor));
-    glUniform3fv(loc("uAmbient"), 1, glm::value_ptr(frame.ambient));
+    glUniform3fv(uniforms.uSunDir, 1, glm::value_ptr(sunDir));
+    glUniform3fv(uniforms.uSunColor, 1, glm::value_ptr(frame.sunColor));
+    glUniform3fv(uniforms.uAmbient, 1, glm::value_ptr(frame.ambient));
 
-    const int count = static_cast<int>(std::min<std::size_t>(frame.lights.size(), 4));
+    const int count = static_cast<int>(std::min<std::size_t>(frame.lightCount, 4));
     std::array<glm::vec3, 4> positions{};
     std::array<glm::vec3, 4> colors{};
     for (int i = 0; i < count; ++i) {
-        positions[static_cast<std::size_t>(i)] = frame.lights[static_cast<std::size_t>(i)].position;
-        colors[static_cast<std::size_t>(i)] = frame.lights[static_cast<std::size_t>(i)].color;
+        positions[static_cast<std::size_t>(i)] = frame.lights[i].position;
+        colors[static_cast<std::size_t>(i)] = frame.lights[i].color;
     }
-    glUniform1i(loc("uLightCount"), count);
-    glUniform3fv(loc("uLightPos[0]"), 4, glm::value_ptr(positions[0]));
-    glUniform3fv(loc("uLightColor[0]"), 4, glm::value_ptr(colors[0]));
+    glUniform1i(uniforms.uLightCount, count);
+    glUniform3fv(uniforms.uLightPos, 4, glm::value_ptr(positions[0]));
+    glUniform3fv(uniforms.uLightColor, 4, glm::value_ptr(colors[0]));
 }
 
 struct SceneRenderer {
     GLuint program{};
     Mesh cube;
     Mesh sphere;
+    FrameUniforms frameUniforms;
     GLint uModel{}, uNormalMatrix{}, uTint{}, uEmissive{}, uRoughness{};
 
     void init() {
         program = linkProgram(sceneVertexShader, withLighting(sceneFragmentMain).c_str());
         cube = createCube();
         sphere = createSphere();
+        frameUniforms.cache(program);
         uModel = glGetUniformLocation(program, "uModel");
         uNormalMatrix = glGetUniformLocation(program, "uNormalMatrix");
         uTint = glGetUniformLocation(program, "uTint");
@@ -406,7 +436,7 @@ struct SceneRenderer {
         uRoughness = glGetUniformLocation(program, "uRoughness");
     }
 
-    void begin(const FrameData& frame) { applyFrame(program, frame); }
+    void begin(const FrameData& frame) { applyFrame(program, frameUniforms, frame); }
 
     void draw(const Mesh& mesh, const glm::mat4& model, const Material& material) {
         const glm::mat3 normalMatrix = glm::transpose(glm::inverse(glm::mat3(model)));
@@ -458,17 +488,24 @@ struct FloorRenderer {
     GLuint floorDiff{};
     GLuint floorNorm{};
     GLuint floorRough{};
+    FrameUniforms frameUniforms;
+    GLint uModel{-1}, uDiffuse{-1}, uNormal{-1}, uRough{-1};
     std::array<GLuint, 2> floorVAO{}; // index 0 = Library, 1 = Relic Room
 
-    void init() {
+    void init(const std::filesystem::path& exeDir) {
         floorShader = linkProgram(floorVertexShader, withLighting(floorFragmentMain).c_str());
+        frameUniforms.cache(floorShader);
+        uModel = glGetUniformLocation(floorShader, "uModel");
+        uDiffuse = glGetUniformLocation(floorShader, "uDiffuse");
+        uNormal = glGetUniformLocation(floorShader, "uNormal");
+        uRough = glGetUniformLocation(floorShader, "uRough");
 
-        // Load the maps once at startup. SANCTUM_TEXTURE_DIR is an absolute path set by
-        // CMake, so this works whatever folder the exe is started from.
-        const std::string dir = std::string(SANCTUM_TEXTURE_DIR) + "/floor/";
-        floorDiff = sanctum::loadTexture((dir + "medieval_blocks_03_diff_2k.jpg").c_str(), true);
-        floorNorm = sanctum::loadTexture((dir + "medieval_blocks_03_nor_gl_2k.jpg").c_str(), false);
-        floorRough = sanctum::loadTexture((dir + "medieval_blocks_03_rough_2k.jpg").c_str(), false);
+        // Load floor textures from `textures/floor/` next to the executable (copied by CMake).
+        const std::filesystem::path dir = (exeDir.empty() ? std::filesystem::path("textures")
+                                                          : exeDir / "textures") / "floor";
+        floorDiff = sanctum::loadTexture((dir / "medieval_blocks_03_diff_2k.jpg").string().c_str(), true);
+        floorNorm = sanctum::loadTexture((dir / "medieval_blocks_03_nor_gl_2k.jpg").string().c_str(), false);
+        floorRough = sanctum::loadTexture((dir / "medieval_blocks_03_rough_2k.jpg").string().c_str(), false);
         if (floorDiff == 0) floorDiff = solidTexture(53, 43, 61, true);    // plain purple-grey
         if (floorNorm == 0) floorNorm = solidTexture(128, 128, 255, false); // flat normal
         if (floorRough == 0) floorRough = solidTexture(204, 204, 204, false);
@@ -516,17 +553,16 @@ struct FloorRenderer {
     }
 
     void draw(SceneId scene, const FrameData& frame) {
-        applyFrame(floorShader, frame); // glUseProgram + uCamPos, light arrays, view/projection
+        applyFrame(floorShader, frameUniforms, frame); // glUseProgram + cached per-frame uniforms
         const glm::mat4 model(1.0F);    // the quad is already built in world space
-        glUniformMatrix4fv(glGetUniformLocation(floorShader, "uModel"), 1, GL_FALSE,
-                           glm::value_ptr(model));
+        glUniformMatrix4fv(uModel, 1, GL_FALSE, glm::value_ptr(model));
 
         glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, floorDiff);
         glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, floorNorm);
         glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, floorRough);
-        glUniform1i(glGetUniformLocation(floorShader, "uDiffuse"), 0);
-        glUniform1i(glGetUniformLocation(floorShader, "uNormal"), 1);
-        glUniform1i(glGetUniformLocation(floorShader, "uRough"), 2);
+        glUniform1i(uDiffuse, 0);
+        glUniform1i(uNormal, 1);
+        glUniform1i(uRough, 2);
 
         glBindVertexArray(floorVAO[scene == SceneId::Library ? 0 : 1]);
         glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr);
@@ -543,7 +579,7 @@ float hash01(int a, int b) {
     return static_cast<float>(h & 0xFFFFU) / 65535.0F;
 }
 
-void drawRoomShell(const sanctum::SceneLayout& layout) {
+void drawRoomShell(const sanctum::SceneLayout& layout, const sanctum::RoomCutaway& cut) {
     const float x0 = layout.minX;
     const float x1 = layout.maxX;
     const float z0 = layout.minZ;
@@ -551,17 +587,28 @@ void drawRoomShell(const sanctum::SceneLayout& layout) {
     const float h = layout.height;
     const float cx = (x0 + x1) * 0.5F;
     const float cz = (z0 + z1) * 0.5F;
+    const float halfW = (x1 - x0) * 0.5F;
+    const float halfD = (z1 - z0) * 0.5F;
 
     // The textured floor quad (FloorRenderer) sits at y = 0. This thin slab just below it
     // gives the floor visible thickness in the edge-on Front and Side views.
-    renderer.box({cx, -0.06F, cz}, {(x1 - x0) * 0.5F, 0.05F, (z1 - z0) * 0.5F},
-                 {srgb(53, 43, 61), 0.9F});
+    renderer.box({cx, -0.06F, cz}, {halfW, 0.05F, halfD}, {srgb(53, 43, 61), 0.9F});
 
-    // Back and left walls only, so the fixed Front/Side cameras can see into the room.
+    // Closed room: all 4 walls + ceiling, skipping whichever face blocks a fixed view.
     const Material wall{srgb(88, 72, 104), 0.9F};
     const Material sideWall{srgb(74, 62, 92), 0.9F};
-    renderer.box({cx, h * 0.5F, z0 - 0.1F}, {(x1 - x0) * 0.5F + 0.2F, h * 0.5F, 0.1F}, wall);
-    renderer.box({x0 - 0.1F, h * 0.5F, cz}, {0.1F, h * 0.5F, (z1 - z0) * 0.5F}, sideWall);
+    const Material ceiling{srgb(60, 50, 76), 0.95F};
+    renderer.box({cx, h * 0.5F, z0 - 0.1F}, {halfW + 0.2F, h * 0.5F, 0.1F}, wall);       // -Z wall
+    renderer.box({x0 - 0.1F, h * 0.5F, cz}, {0.1F, h * 0.5F, halfD}, sideWall);           // -X wall
+    if (!cut.hideFrontWall) {
+        renderer.box({cx, h * 0.5F, z1 + 0.1F}, {halfW + 0.2F, h * 0.5F, 0.1F}, wall);   // +Z wall
+    }
+    if (!cut.hideRightWall) {
+        renderer.box({x1 + 0.1F, h * 0.5F, cz}, {0.1F, h * 0.5F, halfD}, sideWall);       // +X wall
+    }
+    if (!cut.hideCeiling) {
+        renderer.box({cx, h + 0.1F, cz}, {halfW + 0.2F, 0.1F, halfD + 0.2F}, ceiling);    // ceiling
+    }
 }
 
 void drawBookcase(float z) {
@@ -622,36 +669,30 @@ void drawLibrary() {
     renderer.ball({1.4F, 1.43F, deskZ - 0.4F}, 0.05F, {srgb(255, 190, 90), 0.5F, 4.0F});
 }
 
-std::vector<PointLight> libraryLights() {
-    return {
+const std::array<PointLight, 2>& libraryLights() {
+    static const std::array<PointLight, 2> lights{{
         {{1.4F, 1.6F, deskZ - 0.4F}, glm::vec3(2.4F, 1.6F, 0.8F)},   // candle on the desk
         {{0.0F, 5.2F, -6.0F}, glm::vec3(1.3F, 1.0F, 0.75F)}, // dim lamp, back of the room
-    };
+    }};
+    return lights;
 }
 
-// Relic pedestal positions and glow colours, shared by geometry and lighting.
-const std::array<glm::vec3, 4> pedestals{{
-    {-4.3F, 0.5F, -3.2F}, {4.0F, 0.5F, -3.0F}, {-4.0F, 0.5F, 3.5F}, {4.2F, 0.5F, 3.7F}
-}};
-const std::array<glm::vec3, 4> relicColors{{
-    srgb(101, 193, 231), srgb(208, 112, 220), srgb(242, 173, 74), srgb(115, 224, 160)
-}};
+// Central relic pedestal position and glow colour, shared by geometry and lighting.
+constexpr glm::vec3 centralPedestal{0.0F, 0.5F, 0.0F};
+const glm::vec3 centralRelicColor = srgb(101, 193, 231);
 
-std::vector<PointLight> relicRoomLights() {
-    std::vector<PointLight> lights;
-    for (std::size_t i = 0; i < pedestals.size(); ++i) {
-        lights.push_back({{pedestals[i].x, 2.45F, pedestals[i].z}, relicColors[i] * 4.0F});
-    }
+const std::array<PointLight, 1>& relicRoomLights() {
+    static const std::array<PointLight, 1> lights{{
+        {{centralPedestal.x, 2.45F, centralPedestal.z}, centralRelicColor * 4.5F},
+    }};
     return lights;
 }
 
 void drawRelicRoom() {
     const Material stone{srgb(96, 86, 120), 0.85F};
-    for (std::size_t i = 0; i < pedestals.size(); ++i) {
-        renderer.box(pedestals[i], {0.9F, 0.5F, 0.9F}, stone);
-        renderer.box(pedestals[i] + glm::vec3(0.0F, 0.53F, 0.0F), {0.95F, 0.04F, 0.95F}, stone);
-        renderer.ball({pedestals[i].x, 1.55F, pedestals[i].z}, 0.48F, {relicColors[i], 0.3F, 1.6F});
-    }
+    renderer.box(centralPedestal, {0.72F, 0.5F, 0.72F}, stone);
+    renderer.box(centralPedestal + glm::vec3(0.0F, 0.53F, 0.0F), {0.78F, 0.04F, 0.78F}, stone);
+    renderer.ball({centralPedestal.x, 1.55F, centralPedestal.z}, 0.48F, {centralRelicColor, 0.3F, 1.6F});
 
     // Glowing rune circle and cross inlaid in the floor.
     const Material rune{srgb(150, 100, 210), 0.4F, 1.2F};
@@ -851,7 +892,7 @@ void buildHud(int width, int height) {
 
     const char* sceneText = navigation.scene() == SceneId::Library
                                 ? "LIBRARY  |  shelves, reading desk, spellbooks"
-                                : "RELIC ROOM  |  four glowing relics and a rune floor";
+                                : "RELIC ROOM  |  central relic pedestal and a rune floor";
     hud.text(sceneText, 46.0F, 88.0F, hudColor(218, 203, 236), 2.0F);
 
     // Viewport frame and, in first person, a centre crosshair.
@@ -880,8 +921,8 @@ void buildHud(int width, int height) {
     const sanctum::SceneLayout& layout = navigation.sceneLayout();
     char position[160]{};
     std::snprintf(position, sizeof(position),
-                  "PLAYER X: %5.1f    Z: %5.1f    ROOM BOUNDS: X [%g, %g]  Z [%g, %g]",
-                  player.x, player.z, layout.minX, layout.maxX, layout.minZ, layout.maxZ);
+                  "PLAYER X: %5.1f    Z: %5.1f    WALK BOUNDS: X [%g, %g]  Z [%g, %g]",
+                  player.x, player.z, layout.walkMinX, layout.walkMaxX, layout.walkMinZ, layout.walkMaxZ);
     hud.text(position, 46.0F, h - 70.0F, hudColor(174, 160, 191), 1.5F);
     hud.text("WASD move   |   Arrows look   |   F1-F4 views   |   Tab switches rooms   |   N reset camera   |   Esc quit",
              46.0F, h - 48.0F, hudColor(174, 160, 191), 1.5F);
@@ -894,20 +935,28 @@ void buildHud(int width, int height) {
 // ---------------------------------------------------------------------------
 
 void renderFrame(GLFWwindow* window) {
-    int fbWidth = 0;
-    int fbHeight = 0;
     int width = 0;
     int height = 0;
-    glfwGetFramebufferSize(window, &fbWidth, &fbHeight);
     glfwGetWindowSize(window, &width, &height);
-    if (fbWidth <= 0 || fbHeight <= 0 || width <= 0 || height <= 0) {
+    if (gFramebufferWidth <= 0 || gFramebufferHeight <= 0 || width <= 0 || height <= 0) {
         return; // minimised
     }
-    // Layout is in logical window pixels; scale to framebuffer pixels for HiDPI screens.
-    const float sx = static_cast<float>(fbWidth) / static_cast<float>(width);
-    const float sy = static_cast<float>(fbHeight) / static_cast<float>(height);
+    // On HiDPI/Retina or Windows-scaled displays, GLFW reports window size (and mouse
+    // cursor coordinates) in logical screen units while OpenGL glViewport/glScissor operate
+    // in physical framebuffer pixels, so we track framebuffer size separately and scale UI
+    // viewport coordinates by sx/sy while keeping HUD layout and hit-testing in window units.
+    const float sx = static_cast<float>(gFramebufferWidth) / static_cast<float>(width);
+    const float sy = static_cast<float>(gFramebufferHeight) / static_cast<float>(height);
 
-    glViewport(0, 0, fbWidth, fbHeight);
+    // Explicit initial state so clearing and 3D drawing never depend on prior pass state.
+    glDisable(GL_SCISSOR_TEST);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+
+    glViewport(0, 0, gFramebufferWidth, gFramebufferHeight);
     glClearColor(13.0F / 255.0F, 11.0F / 255.0F, 22.0F / 255.0F, 1.0F);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -923,21 +972,20 @@ void renderFrame(GLFWwindow* window) {
     glClearColor(22.0F / 255.0F, 18.0F / 255.0F, 33.0F / 255.0F, 1.0F);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    glEnable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
     const float aspect = static_cast<float>(vp.width) / static_cast<float>(vp.height);
     const CameraFrame camera = navigation.camera(aspect);
     const bool library = navigation.scene() == SceneId::Library;
 
-    const FrameData frame = makeFrame(
-        camera, aspect, library ? libraryLights() : relicRoomLights(),
-        library ? glm::vec3(0.30F, 0.30F, 0.42F) : glm::vec3(0.22F, 0.20F, 0.34F),
-        glm::vec3(0.06F, 0.05F, 0.08F));
+    const FrameData frame = library
+        ? makeFrame(camera, aspect, libraryLights(),
+                    glm::vec3(0.30F, 0.30F, 0.42F), glm::vec3(0.06F, 0.05F, 0.08F))
+        : makeFrame(camera, aspect, relicRoomLights(),
+                    glm::vec3(0.22F, 0.20F, 0.34F), glm::vec3(0.06F, 0.05F, 0.08F));
 
     floorRenderer.draw(navigation.scene(), frame);
 
     renderer.begin(frame);
-    drawRoomShell(navigation.sceneLayout());
+    drawRoomShell(navigation.sceneLayout(), navigation.cutaway());
     if (library) {
         drawLibrary();
     } else {
@@ -952,11 +1000,18 @@ void renderFrame(GLFWwindow* window) {
     // 2D HUD over the whole window.
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glViewport(0, 0, fbWidth, fbHeight);
+    glViewport(0, 0, gFramebufferWidth, gFramebufferHeight);
     buildHud(width, height);
     hud.flush(width, height);
+
+    // Restore GL state expected by the 3D pass so nothing leaks across passes or frames.
+    glBindVertexArray(0);
+    glUseProgram(0);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
 }
 
 // ---------------------------------------------------------------------------
@@ -1025,10 +1080,12 @@ void onFocus(GLFWwindow* /*window*/, int focused) {
 }
 
 void onMouseButton(GLFWwindow* window, int button, int action, int /*mods*/) {
-    if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS) {
+    if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS ||
+        navigation.hasCameraOverride()) {
         return;
     }
-    // GLFW cursor positions are window coordinates with a top-left origin, as ViewOverlay expects.
+    // Hit-test in logical window coordinates (matching glfwGetCursorPos and ViewOverlay),
+    // which remain independent of HiDPI framebuffer pixel scaling.
     double cx = 0.0;
     double cy = 0.0;
     glfwGetCursorPos(window, &cx, &cy);
@@ -1049,13 +1106,35 @@ void onMouseButton(GLFWwindow* window, int button, int action, int /*mods*/) {
     }
 }
 
+void onFramebufferSize(GLFWwindow* window, int fbWidth, int fbHeight) {
+    gFramebufferWidth = fbWidth;
+    gFramebufferHeight = fbHeight;
+    if (fbWidth > 0 && fbHeight > 0) {
+        glViewport(0, 0, fbWidth, fbHeight);
+        if (gRendererReady) {
+            renderFrame(window);
+            glfwSwapBuffers(window);
+        }
+    }
+}
+
+void onWindowRefresh(GLFWwindow* window) {
+    if (gRendererReady) {
+        renderFrame(window);
+        glfwSwapBuffers(window);
+    }
+}
+
 void onGlfwError(int code, const char* description) {
     std::fprintf(stderr, "GLFW error %d: %s\n", code, description);
 }
 
 } // namespace
 
-int main() {
+int main(int argc, char* argv[]) {
+    const std::filesystem::path exeDir =
+        argc > 0 && argv && argv[0] ? std::filesystem::path(argv[0]).parent_path()
+                                    : std::filesystem::path{};
     glfwSetErrorCallback(onGlfwError);
     if (!glfwInit()) {
         return 1;
@@ -1083,21 +1162,25 @@ int main() {
     std::printf("OpenGL %s on %s\n", reinterpret_cast<const char*>(glGetString(GL_VERSION)),
                 reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
 
+    glfwGetFramebufferSize(window, &gFramebufferWidth, &gFramebufferHeight);
     glfwSetKeyCallback(window, onKey);
     glfwSetWindowFocusCallback(window, onFocus);
     glfwSetMouseButtonCallback(window, onMouseButton);
+    glfwSetFramebufferSizeCallback(window, onFramebufferSize);
+    glfwSetWindowRefreshCallback(window, onWindowRefresh);
 
     glEnable(GL_MULTISAMPLE);
     renderer.init();
-    floorRenderer.init(); // loads the floor textures once, builds one quad per room
+    floorRenderer.init(exeDir); // loads the floor textures once, builds one quad per room
     hud.init();
+    gRendererReady = true;
 
     double previous = glfwGetTime();
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
         const double now = glfwGetTime();
-        // Movement uses real elapsed time; clamp long pauses (e.g. dragging the window).
-        navigation.update(std::min(static_cast<float>(now - previous), 0.1F));
+        // Movement and camera smoothing use real elapsed time (clamped inside NavigationController::update).
+        navigation.update(static_cast<float>(now - previous));
         previous = now;
         renderFrame(window);
         glfwSwapBuffers(window);
