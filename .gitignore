@@ -1,11 +1,11 @@
 # CMake output and generated build directories.
-/build/
-/out/
-/cmake-build-*/
+build*/
+out/
+cmake-build-*/
 
 # Visual Studio and Windows IDE-generated files.
-/.vs/
-/Debug/
-/Release/
+.vs/
+Debug/
+Release/
 *.user
 *.suo

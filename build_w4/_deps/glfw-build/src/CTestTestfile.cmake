@@ -1,6 +1,0 @@
-# CMake generated Testfile for 
-# Source directory: F:/graphics2/Sanctum/build_w4/_deps/glfw-src/src
-# Build directory: F:/graphics2/Sanctum/build_w4/_deps/glfw-build/src
-# 
-# This file includes the relevant testing commands required for 
-# testing this directory and lists subdirectories to be tested as well.
