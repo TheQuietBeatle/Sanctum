@@ -11,6 +11,9 @@ constexpr float pi = 3.14159265358979323846F;
 constexpr float maxPitchRadians = 1.483529864F; // 85 degrees, just short of looking straight up.
 
 constexpr float maxDeltaSeconds = 0.05F;
+constexpr float minThirdPersonDistance = 2.0F;
+constexpr float maxThirdPersonDistance = 5.0F;
+constexpr float scrollZoomStep = 0.35F;
 
 // Room dimensions are world units; extents frame the room while walk* bounds limit movement.
 constexpr SceneLayout libraryLayout{
@@ -124,7 +127,9 @@ NavigationController::NavigationController(NavigationConfig config)
         !std::isfinite(config_.turnSpeedRadiansPerSecond) ||
         config_.turnSpeedRadiansPerSecond < 0.0F ||
         !std::isfinite(config_.pitchSpeedRadiansPerSecond) ||
-        config_.pitchSpeedRadiansPerSecond < 0.0F) {
+        config_.pitchSpeedRadiansPerSecond < 0.0F ||
+        !std::isfinite(config_.mouseSensitivityRadiansPerPixel) ||
+        config_.mouseSensitivityRadiansPerPixel < 0.0F) {
         throw std::invalid_argument("Navigation speeds must be finite and non-negative.");
     }
     snapThirdPersonEye();
@@ -161,18 +166,54 @@ void NavigationController::onKey(Key key, bool isDown) {
     case Key::ToggleScene:
         if (!cameraOverride_) toggleScene();
         break;
-    case Key::Library:
-        if (!cameraOverride_) selectScene(SceneId::Library);
-        break;
-    case Key::RelicRoom:
-        if (!cameraOverride_) selectScene(SceneId::RelicRoom);
-        break;
     case Key::ReturnToNavigation:
         if (!cameraOverride_) returnToNavigation();
         break;
     default:
         break;
     }
+}
+
+void NavigationController::onMouseLook(bool active) {
+    if (active && !mouseLookActive_) {
+        mouseLookActive_ = true;
+        skipNextMouseDelta_ = true;
+    } else if (!active) {
+        mouseLookActive_ = false;
+        skipNextMouseDelta_ = false;
+    }
+}
+
+void NavigationController::onMouseMove(float deltaX, float deltaY) {
+    if (!mouseLookActive_) {
+        return;
+    }
+    if (skipNextMouseDelta_) {
+        skipNextMouseDelta_ = false;
+        return;
+    }
+    if (cameraOverride_ || !std::isfinite(deltaX) || !std::isfinite(deltaY)) {
+        return;
+    }
+    const float sensitivity = config_.mouseSensitivityRadiansPerPixel;
+    playerYawRadians_ -= deltaX * sensitivity;
+    playerYawRadians_ = std::remainder(playerYawRadians_, 2.0F * pi);
+
+    if (view_ == ViewMode::Perspective) {
+        // Screen Y increases downward, so moving the mouse up (deltaY < 0) increases pitch.
+        viewPitchRadians_ = std::clamp(
+            viewPitchRadians_ - deltaY * sensitivity,
+            -maxPitchRadians, maxPitchRadians);
+    }
+}
+
+void NavigationController::onScroll(float deltaY) {
+    if (cameraOverride_ || !std::isfinite(deltaY) || deltaY == 0.0F) {
+        return;
+    }
+    thirdPersonDistance_ = std::clamp(
+        thirdPersonDistance_ - deltaY * scrollZoomStep,
+        minThirdPersonDistance, maxThirdPersonDistance);
 }
 
 void NavigationController::update(float deltaSeconds) {
@@ -456,7 +497,7 @@ Vec3 NavigationController::desiredThirdPersonEye() const {
     const Vec3 horizontalForward = forwardFor(playerYawRadians_, 0.0F);
     // Right is 90 degrees clockwise from forward = (-sin(yaw), 0, -cos(yaw)) when seen from +Y.
     const Vec3 right{std::cos(playerYawRadians_), 0.0F, -std::sin(playerYawRadians_)};
-    Vec3 eye = add(add(playerPosition_, scale(horizontalForward, -3.2F)),
+    Vec3 eye = add(add(playerPosition_, scale(horizontalForward, -thirdPersonDistance_)),
                    add(scale(right, 0.45F), {0.0F, 2.25F, 0.0F}));
     constexpr float wallMargin = 0.25F;
     eye.x = std::clamp(eye.x, layout.minX + wallMargin, layout.maxX - wallMargin);

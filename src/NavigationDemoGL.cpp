@@ -49,6 +49,10 @@ std::array<bool, 4> movementKeys{}; // W, A, S, D states, in that order.
 int gFramebufferWidth = 0;
 int gFramebufferHeight = 0;
 bool gRendererReady = false;
+bool gRightMouseHeld = false;
+bool gHasLastCursor = false;
+double gLastCursorX = 0.0;
+double gLastCursorY = 0.0;
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -850,8 +854,8 @@ std::array<SceneButton, 2> sceneButtons(int windowWidth) {
     constexpr float gap = 10.0F;
     const float startX = std::max(16.0F, static_cast<float>(windowWidth) - (buttonWidth * 2.0F + gap + 24.0F));
     return {{
-        {{startX, 62.0F, buttonWidth, buttonHeight}, "1  LIBRARY", SceneId::Library},
-        {{startX + buttonWidth + gap, 62.0F, buttonWidth, buttonHeight}, "2  RELIC ROOM", SceneId::RelicRoom},
+        {{startX, 62.0F, buttonWidth, buttonHeight}, "LIBRARY", SceneId::Library},
+        {{startX + buttonWidth + gap, 62.0F, buttonWidth, buttonHeight}, "RELIC ROOM", SceneId::RelicRoom},
     }};
 }
 
@@ -924,7 +928,7 @@ void buildHud(int width, int height) {
                   "PLAYER X: %5.1f    Z: %5.1f    WALK BOUNDS: X [%g, %g]  Z [%g, %g]",
                   player.x, player.z, layout.walkMinX, layout.walkMaxX, layout.walkMinZ, layout.walkMaxZ);
     hud.text(position, 46.0F, h - 70.0F, hudColor(174, 160, 191), 1.5F);
-    hud.text("WASD move   |   Arrows look   |   F1-F4 views   |   Tab switches rooms   |   N reset camera   |   Esc quit",
+    hud.text("WASD move   |   Arrows or Right-drag look   |   Scroll zoom   |   1-4 / F1-F4 views   |   Tab rooms   |   N reset   |   Esc quit",
              46.0F, h - 48.0F, hudColor(174, 160, 191), 1.5F);
     hud.text("Click the view or room buttons. OpenGL 3.3 renderer with placeholder geometry and textured floor.",
              46.0F, h - 26.0F, hudColor(126, 112, 144), 1.5F);
@@ -1053,22 +1057,47 @@ void onKey(GLFWwindow* window, int key, int /*scancode*/, int action, int /*mods
         return;
     }
     switch (key) {
+    case GLFW_KEY_1:
     case GLFW_KEY_F1: tap(sanctum::Key::Top); break;
+    case GLFW_KEY_2:
     case GLFW_KEY_F2: tap(sanctum::Key::Front); break;
+    case GLFW_KEY_3:
     case GLFW_KEY_F3: tap(sanctum::Key::Side); break;
+    case GLFW_KEY_4:
     case GLFW_KEY_F4: tap(sanctum::Key::Perspective); break;
     case GLFW_KEY_TAB: tap(sanctum::Key::ToggleScene); break;
-    case GLFW_KEY_1: tap(sanctum::Key::Library); break;
-    case GLFW_KEY_2: tap(sanctum::Key::RelicRoom); break;
     case GLFW_KEY_N: tap(sanctum::Key::ReturnToNavigation); break;
     case GLFW_KEY_ESCAPE: glfwSetWindowShouldClose(window, GLFW_TRUE); break;
     default: break;
     }
 }
 
-void onFocus(GLFWwindow* /*window*/, int focused) {
+void setMouseCapture(GLFWwindow* window, bool active) {
+    gRightMouseHeld = active;
+    gHasLastCursor = false;
+    navigation.onMouseLook(active);
+    if (active) {
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+        if (glfwRawMouseMotionSupported()) {
+            glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+        }
+        glfwGetCursorPos(window, &gLastCursorX, &gLastCursorY);
+        gHasLastCursor = true;
+    } else {
+        if (glfwRawMouseMotionSupported()) {
+            glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
+        }
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+    }
+}
+
+void onFocus(GLFWwindow* window, int focused) {
     if (focused) {
+        gHasLastCursor = false;
         return;
+    }
+    if (gRightMouseHeld) {
+        setMouseCapture(window, false);
     }
     // Prevent a stuck movement/look key if the user switches to another application.
     movementKeys.fill(false);
@@ -1080,10 +1109,19 @@ void onFocus(GLFWwindow* /*window*/, int focused) {
 }
 
 void onMouseButton(GLFWwindow* window, int button, int action, int /*mods*/) {
-    if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS ||
-        navigation.hasCameraOverride()) {
+    if (button == GLFW_MOUSE_BUTTON_RIGHT) {
+        if (action == GLFW_PRESS && !navigation.hasCameraOverride()) {
+            setMouseCapture(window, true);
+        } else if (action == GLFW_RELEASE) {
+            setMouseCapture(window, false);
+        }
         return;
     }
+    if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS ||
+        gRightMouseHeld || navigation.hasCameraOverride()) {
+        return;
+    }
+
     // Hit-test in logical window coordinates (matching glfwGetCursorPos and ViewOverlay),
     // which remain independent of HiDPI framebuffer pixel scaling.
     double cx = 0.0;
@@ -1104,6 +1142,28 @@ void onMouseButton(GLFWwindow* window, int button, int action, int /*mods*/) {
             return;
         }
     }
+}
+
+void onCursorPos(GLFWwindow* /*window*/, double xpos, double ypos) {
+    if (!gRightMouseHeld) {
+        gHasLastCursor = false;
+        return;
+    }
+    if (!gHasLastCursor) {
+        gLastCursorX = xpos;
+        gLastCursorY = ypos;
+        gHasLastCursor = true;
+        return;
+    }
+    const float dx = static_cast<float>(xpos - gLastCursorX);
+    const float dy = static_cast<float>(ypos - gLastCursorY);
+    gLastCursorX = xpos;
+    gLastCursorY = ypos;
+    navigation.onMouseMove(dx, dy);
+}
+
+void onScroll(GLFWwindow* /*window*/, double /*xoffset*/, double yoffset) {
+    navigation.onScroll(static_cast<float>(yoffset));
 }
 
 void onFramebufferSize(GLFWwindow* window, int fbWidth, int fbHeight) {
@@ -1166,6 +1226,8 @@ int main(int argc, char* argv[]) {
     glfwSetKeyCallback(window, onKey);
     glfwSetWindowFocusCallback(window, onFocus);
     glfwSetMouseButtonCallback(window, onMouseButton);
+    glfwSetCursorPosCallback(window, onCursorPos);
+    glfwSetScrollCallback(window, onScroll);
     glfwSetFramebufferSizeCallback(window, onFramebufferSize);
     glfwSetWindowRefreshCallback(window, onWindowRefresh);
 

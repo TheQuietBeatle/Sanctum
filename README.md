@@ -19,11 +19,11 @@ Configure with `-DSANCTUM_BUILD_DEMO=OFF` to build only the library and tests.
 | Input | Action |
 | --- | --- |
 | W / A / S / D | Move the player (held movement is elapsed-time based) |
-| Arrow keys | Left / Right turn in all views; Up / Down look in Perspective mode |
-| F1 / F2 / F3 / F4 | Top / Front / Side / Perspective |
-| F4 or Perspective button | Enter Perspective; activate again to toggle first-/third-person |
-| Tab | Switch between Library and Relic Room |
-| 1 / 2 or room buttons | Select Library / Relic Room |
+| Arrow keys or Right-mouse hold | Left / Right (or mouse X) turn in all views; Up / Down (or mouse Y) look in Perspective mode (cursor hidden while held) |
+| Scroll wheel | Zoom third-person camera distance (2.0–5.0 m) |
+| 1 / 2 / 3 / 4 or F1 / F2 / F3 / F4 | Top / Front / Side / Perspective |
+| 4, F4, or Perspective button | Enter Perspective; activate again to toggle first-/third-person |
+| Tab or room buttons | Switch between Library and Relic Room |
 | N | Return to normal third-person navigation; Esc closes the demo |
 
 Fixed cameras use the active scene's bounds and frame its full width/depth or
@@ -34,10 +34,12 @@ places it behind the player's shoulder.
 ## Hooking up the application
 
 1. Translate GLFW key press/release events to `sanctum::Key` and call
-   `NavigationController::onKey(key, isDown)`. For example, map
-   `GLFW_KEY_F1..GLFW_KEY_F4` to `Top`, `Front`, `Side`, and `Perspective`;
-   map `GLFW_KEY_1`, `GLFW_KEY_2`, and `GLFW_KEY_TAB` to the scene-selection
-   keys. Call `update(deltaSeconds)` once per frame, using elapsed seconds.
+   `NavigationController::onKey(key, isDown)`. Forward right-mouse capture state
+   via `onMouseLook(active)`, cursor deltas via `onMouseMove(dx, dy)`, and
+   scroll offsets via `onScroll(dy)`. Map `GLFW_KEY_1..GLFW_KEY_4` (and
+   `GLFW_KEY_F1..GLFW_KEY_F4`) to `Top`, `Front`, `Side`, and `Perspective`,
+   and map `GLFW_KEY_TAB` to `ToggleScene`. Call `update(deltaSeconds)` once per
+   frame, using elapsed seconds.
 2. Use `playerPosition()` and `playerYawRadians()` for the player transform.
    The renderer builds its view/projection matrices from `camera(aspectRatio)`.
 3. Implement `OverlayCanvas` with the renderer's 2D drawing methods. Call

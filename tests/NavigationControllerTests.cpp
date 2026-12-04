@@ -206,7 +206,6 @@ void sceneMemoryCutawayShakeAndOverrideKeysWork() {
         nav.setCameraOverride(cut);
         for (sanctum::Key k : {sanctum::Key::Top, sanctum::Key::Front, sanctum::Key::Side,
                                sanctum::Key::Perspective, sanctum::Key::ToggleScene,
-                               sanctum::Key::Library, sanctum::Key::RelicRoom,
                                sanctum::Key::ReturnToNavigation}) {
             nav.onKey(k, true);
             nav.onKey(k, false);
@@ -416,6 +415,88 @@ void fixedViewTurningAndThirdPersonCameraWork() {
     }
 }
 
+void mouseLookWorksAcrossViewsAndRespectsOverride() {
+    sanctum::NavigationController nav;
+
+    // 1. No movement when the right mouse button isn't held.
+    nav.onMouseMove(100.0F, -50.0F);
+    expect(close(nav.playerYawRadians(), 0.0F) &&
+               close(nav.camera(16.0F / 9.0F).target.y, 1.35F),
+           "mouse move without right-button capture should do nothing");
+
+    // 2. First delta after capture is ignored; +100 px turns right by 0.25 rad.
+    nav.onMouseLook(true);
+    nav.onMouseMove(500.0F, -500.0F); // ignored first delta on capture start
+    expect(close(nav.playerYawRadians(), 0.0F) &&
+               close(nav.camera(16.0F / 9.0F).target.y, 1.35F),
+           "first mouse delta after capture starts should be ignored");
+
+    nav.onMouseMove(100.0F, 0.0F);
+    expect(close(nav.playerYawRadians(), -0.25F),
+           "moving right +100 px should turn right by 0.25 rad");
+
+    // 3. Pitch clamps to +-85 degrees (same limit as arrow keys).
+    nav.onMouseMove(0.0F, -10000.0F);
+    const float targetUpY = nav.camera(16.0F / 9.0F).target.y;
+    nav.onMouseMove(0.0F, -10000.0F);
+    expect(close(nav.camera(16.0F / 9.0F).target.y, targetUpY),
+           "upward mouse pitch should clamp at maxPitchRadians");
+    nav.onMouseMove(0.0F, 20000.0F);
+    const float targetDownY = nav.camera(16.0F / 9.0F).target.y;
+    nav.onMouseMove(0.0F, 10000.0F);
+    expect(close(nav.camera(16.0F / 9.0F).target.y, targetDownY) &&
+               targetDownY < 1.35F,
+           "downward mouse pitch should clamp at -maxPitchRadians");
+
+    // 4. In Top/Front/Side views, mouse X turns yaw and mouse Y is ignored.
+    nav.onMouseMove(0.0F, -5000.0F); // back to max upward pitch
+    const float savedUpY = nav.camera(16.0F / 9.0F).target.y;
+    for (sanctum::ViewMode mode : {sanctum::ViewMode::Top, sanctum::ViewMode::Front,
+                                   sanctum::ViewMode::Side}) {
+        nav.selectView(mode);
+        const float yawBefore = nav.playerYawRadians();
+        nav.onMouseMove(-40.0F, 2000.0F);
+        expect(close(nav.playerYawRadians(), yawBefore + 0.1F),
+               "mouse X should turn player yaw in fixed views");
+    }
+    nav.selectView(sanctum::ViewMode::Perspective);
+    expect(close(nav.camera(16.0F / 9.0F).target.y, savedUpY),
+           "mouse Y in fixed views should not alter Perspective pitch");
+
+    // 5. Arrow keys keep working alongside mouse look.
+    const float yawBeforeArrows = nav.playerYawRadians();
+    stepMovement(nav, sanctum::Key::ArrowRight, 5);
+    expect(nav.playerYawRadians() < yawBeforeArrows,
+           "arrow keys should continue turning alongside mouse look");
+
+    // 6. Camera override blocks mouse look and scroll.
+    sanctum::CameraFrame cut;
+    cut.eye = {1.0F, 2.0F, 3.0F};
+    nav.setCameraOverride(cut);
+    const float yawDuringOverride = nav.playerYawRadians();
+    nav.onMouseMove(200.0F, 200.0F);
+    nav.onScroll(5.0F);
+    expect(close(nav.playerYawRadians(), yawDuringOverride) &&
+               close(nav.thirdPersonDistance(), 3.2F),
+           "mouse look and scroll should be ignored during a camera override");
+    nav.setCameraOverride(std::nullopt);
+
+    // 7. Releasing right button disables mouse look.
+    nav.onMouseLook(false);
+    const float yawAfterRelease = nav.playerYawRadians();
+    nav.onMouseMove(100.0F, 0.0F);
+    expect(close(nav.playerYawRadians(), yawAfterRelease),
+           "mouse move after releasing right button should do nothing");
+
+    // 8. Scroll wheel adjusts third-person distance in [2.0, 5.0] m.
+    nav.onScroll(10.0F);
+    expect(close(nav.thirdPersonDistance(), 2.0F),
+           "scrolling in should clamp third-person distance at 2.0 m");
+    nav.onScroll(-20.0F);
+    expect(close(nav.thirdPersonDistance(), 5.0F),
+           "scrolling out should clamp third-person distance at 5.0 m");
+}
+
 void perspectiveToggleAndNavigationResetWork() {
     // Perspective starts third-person, and pressing the same view toggles to first-person.
     sanctum::NavigationController navigation;
@@ -495,6 +576,7 @@ int main() {
     sceneMemoryCutawayShakeAndOverrideKeysWork();
     relicRoomLimitsPedestalAndBoundaryFlagWork();
     fixedViewTurningAndThirdPersonCameraWork();
+    mouseLookWorksAcrossViewsAndRespectsOverride();
     perspectiveToggleAndNavigationResetWork();
     fixedViewsFrameTheirSceneAndOverlayButtonsCanBeClicked();
 

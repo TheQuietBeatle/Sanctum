@@ -48,8 +48,6 @@ enum class Key {
     Side,
     Perspective,
     ToggleScene,
-    Library,
-    RelicRoom,
     ReturnToNavigation,
     Count
 };
@@ -92,6 +90,7 @@ struct NavigationConfig {
     float moveSpeed{3.0F}; // World units traveled per second while moving.
     float turnSpeedRadiansPerSecond{1.8F}; // Horizontal look speed.
     float pitchSpeedRadiansPerSecond{1.4F}; // Vertical look speed.
+    float mouseSensitivityRadiansPerPixel{0.0025F}; // Mouse look sensitivity.
 };
 
 class NavigationController {
@@ -102,6 +101,14 @@ public:
     // Call once for each key press/release from the window system. Repeated key-down
     // events are ignored, so one-shot commands (like changing scenes) don't repeat.
     void onKey(Key key, bool isDown);
+
+    // Enable or disable mouse look capture (e.g. while right mouse button is held).
+    // Enabling ignores the first subsequent mouse delta to prevent a jump on capture.
+    void onMouseLook(bool active);
+    // Apply pixel-space mouse deltas when mouse look is active (not scaled by deltaTime).
+    void onMouseMove(float deltaX, float deltaY);
+    // Adjust third-person camera distance via scroll wheel (clamped to [2.0, 5.0] m).
+    void onScroll(float deltaY);
 
     // Advance movement and view rotation by elapsed seconds (not by frame count).
     void update(float deltaSeconds);
@@ -130,6 +137,7 @@ public:
     [[nodiscard]] float playerYawRadians() const { return playerYawRadians_; }
     [[nodiscard]] bool hitBoundaryThisFrame() const { return hitBoundaryThisFrame_; }
     [[nodiscard]] bool hasCameraOverride() const { return cameraOverride_.has_value(); }
+    [[nodiscard]] float thirdPersonDistance() const { return thirdPersonDistance_; }
     [[nodiscard]] RoomCutaway cutaway() const;
     [[nodiscard]] const SceneLayout& sceneLayout() const;
     [[nodiscard]] CameraFrame camera(float viewportAspectRatio) const;
@@ -162,6 +170,9 @@ private:
     float playerYawRadians_{}; // Horizontal facing direction, in radians.
     float viewPitchRadians_{}; // Vertical look angle, in radians.
     bool hitBoundaryThisFrame_{}; // True on frames when clamping or push-out adjusts position.
+    bool mouseLookActive_{};
+    bool skipNextMouseDelta_{};
+    float thirdPersonDistance_{3.2F};
     Vec3 smoothedThirdPersonEye_{};
     Vec3 shakeOffset_{};
     float shakeRollRadians_{};
