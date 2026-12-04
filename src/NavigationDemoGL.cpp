@@ -1,6 +1,6 @@
 // OpenGL 3.3 demo for the Sanctum navigation module (GLFW window, glad loader, GLM math).
 // The room geometry is still placeholder boxes and spheres; the floor uses real PBR
-// texture maps from src/textures so the texture pipeline can be checked end to end.
+// texture maps from assets/textures so the texture pipeline can be checked end to end.
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
@@ -53,10 +53,17 @@ bool gRightMouseHeld = false;
 bool gHasLastCursor = false;
 double gLastCursorX = 0.0;
 double gLastCursorY = 0.0;
+std::filesystem::path gExeDir;
 
 // ---------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------
+
+std::string assetPath(std::string_view relativePath) {
+    const std::filesystem::path base = gExeDir.empty() ? std::filesystem::path("assets")
+                                                       : gExeDir / "assets";
+    return (base / std::filesystem::path(relativePath)).string();
+}
 
 glm::vec3 toGlm(Vec3 v) { return {v.x, v.y, v.z}; }
 
@@ -496,7 +503,7 @@ struct FloorRenderer {
     GLint uModel{-1}, uDiffuse{-1}, uNormal{-1}, uRough{-1};
     std::array<GLuint, 2> floorVAO{}; // index 0 = Library, 1 = Relic Room
 
-    void init(const std::filesystem::path& exeDir) {
+    void init() {
         floorShader = linkProgram(floorVertexShader, withLighting(floorFragmentMain).c_str());
         frameUniforms.cache(floorShader);
         uModel = glGetUniformLocation(floorShader, "uModel");
@@ -504,12 +511,10 @@ struct FloorRenderer {
         uNormal = glGetUniformLocation(floorShader, "uNormal");
         uRough = glGetUniformLocation(floorShader, "uRough");
 
-        // Load floor textures from `textures/floor/` next to the executable (copied by CMake).
-        const std::filesystem::path dir = (exeDir.empty() ? std::filesystem::path("textures")
-                                                          : exeDir / "textures") / "floor";
-        floorDiff = sanctum::loadTexture((dir / "medieval_blocks_03_diff_2k.jpg").string().c_str(), true);
-        floorNorm = sanctum::loadTexture((dir / "medieval_blocks_03_nor_gl_2k.jpg").string().c_str(), false);
-        floorRough = sanctum::loadTexture((dir / "medieval_blocks_03_rough_2k.jpg").string().c_str(), false);
+        // Load floor textures via assetPath() (copied to <exe_dir>/assets by CMake).
+        floorDiff = sanctum::loadTexture(assetPath("textures/floor/medieval_blocks_03_diff_2k.jpg").c_str(), true);
+        floorNorm = sanctum::loadTexture(assetPath("textures/floor/medieval_blocks_03_nor_gl_2k.jpg").c_str(), false);
+        floorRough = sanctum::loadTexture(assetPath("textures/floor/medieval_blocks_03_rough_2k.jpg").c_str(), false);
         if (floorDiff == 0) floorDiff = solidTexture(53, 43, 61, true);    // plain purple-grey
         if (floorNorm == 0) floorNorm = solidTexture(128, 128, 255, false); // flat normal
         if (floorRough == 0) floorRough = solidTexture(204, 204, 204, false);
@@ -1192,9 +1197,8 @@ void onGlfwError(int code, const char* description) {
 } // namespace
 
 int main(int argc, char* argv[]) {
-    const std::filesystem::path exeDir =
-        argc > 0 && argv && argv[0] ? std::filesystem::path(argv[0]).parent_path()
-                                    : std::filesystem::path{};
+    gExeDir = argc > 0 && argv && argv[0] ? std::filesystem::path(argv[0]).parent_path()
+                                          : std::filesystem::path{};
     glfwSetErrorCallback(onGlfwError);
     if (!glfwInit()) {
         return 1;
@@ -1233,8 +1237,9 @@ int main(int argc, char* argv[]) {
 
     glEnable(GL_MULTISAMPLE);
     renderer.init();
-    floorRenderer.init(exeDir); // loads the floor textures once, builds one quad per room
+    floorRenderer.init(); // loads the floor textures once, builds one quad per room
     hud.init();
+    std::fflush(stdout);
     gRendererReady = true;
 
     double previous = glfwGetTime();

@@ -6,7 +6,7 @@ be unit-tested now and connected to those libraries by the application layer.
 
 It also includes a runnable OpenGL 3.3 demo (GLFW + glad + GLM). The rooms are
 built from placeholder boxes and spheres with simple lighting, and the floor
-uses the PBR maps in `src/textures/floor` (diffuse, normal, roughness) loaded
+uses the PBR maps in `assets/textures/floor` (diffuse, normal, roughness) loaded
 with `sanctum::loadTexture` (`src/Texture.cpp`, stb_image). It is not a
 replacement for the final 3D models.
 
