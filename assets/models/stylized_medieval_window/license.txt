@@ -1,0 +1,11 @@
+Model Information:
+* title:	Stylized Medieval Window
+* source:	https://sketchfab.com/3d-models/stylized-medieval-window-d1f123d0f1864c7f8f1a338309d2020a
+* author:	fresherator2 (https://sketchfab.com/fresherator2)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Stylized Medieval Window" (https://sketchfab.com/3d-models/stylized-medieval-window-d1f123d0f1864c7f8f1a338309d2020a) by fresherator2 (https://sketchfab.com/fresherator2) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

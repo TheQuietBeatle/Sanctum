@@ -3,6 +3,8 @@
 #include <array>
 #include <cstddef>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace sanctum {
 
@@ -52,6 +54,21 @@ enum class Key {
     Count
 };
 
+// A round obstacle the player is pushed out of (pedestal, rotunda columns, ...).
+struct BlockedCircle {
+    Vec3 center{}; // World-space centre; only x and z are used.
+    float radius{};
+};
+
+// A rectangular obstacle (piers, desks, ...), axis-aligned in x/z. The half sizes already
+// include the player's clearance, like BlockedCircle::radius; the player is pushed out
+// through the nearest side.
+struct BlockedBox {
+    Vec3 center{}; // World-space centre; only x and z are used.
+    float halfX{};
+    float halfZ{};
+};
+
 struct SceneLayout {
     Vec3 center; // World-space point the fixed cameras look toward.
     float minX{}; // Left room extent in world space (used for fixed-camera framing).
@@ -65,9 +82,41 @@ struct SceneLayout {
     float walkMaxZ{}; // South (+Z) walkable limit for the player.
     Vec3 spawnPosition{}; // Default player spawn position in this scene.
     float spawnYawRadians{}; // Default player facing in radians (0 faces -Z).
-    float obstacleRadius{}; // Optional circular obstacle radius (> 0 enables push-out).
-    Vec3 obstacleCenter{}; // World-space center of the circular obstacle.
+    std::vector<BlockedCircle> blockedCircles; // Round obstacles; empty = none.
+    std::vector<BlockedBox> blockedBoxes; // Rectangular obstacles; empty = none.
 };
+
+// Scale of the Library hall model (assets/models/library, 3.0 units tall). The Library
+// layout, the model's placement and the demo's desk, lights and cutaways all follow it.
+constexpr float libraryHallScale = 5.2F;
+// Extra stretch along Z (the hall's length) on top of libraryHallScale.
+constexpr float libraryHallStretchZ = 2.0F;
+constexpr float libraryHallScaleZ = libraryHallScale * libraryHallStretchZ;
+// The reading table stands on the hall's rug, centred on x = 0 at this z.
+constexpr float libraryDeskZ() { return -0.41F * libraryHallScaleZ; }
+// The reading table is the wooden_table model (assets/models/wooden_table), modelled
+// 1.9876 m long (X) x 0.8564 m tall x 0.9464 m deep (Z) with a flat top covering its whole
+// footprint. It is scaled to a real table height, yaw 0: its long side faces north, towards
+// the spawn by the east door. The layout's blocked box, the model table, the book set on top
+// and the table candle all use these numbers.
+constexpr float libraryTableHeight = 0.78F;
+constexpr float libraryTableScale = libraryTableHeight / 0.8564F;
+constexpr float libraryTableHalfX = 0.5F * 1.9876F * libraryTableScale;
+constexpr float libraryTableHalfZ = 0.5F * 0.9464F * libraryTableScale;
+
+// The third-person camera keeps this distance from the room extents.
+constexpr float cameraWallMargin = 0.25F;
+
+// Returns "" for a usable layout, otherwise a message naming the scene: minX < maxX,
+// minZ < maxZ, height > 0, walk limits ordered and inside the extents, and extents wider
+// and deeper than 2 x cameraWallMargin; blocked circles and boxes finite with positive sizes;
+// the spawn point inside the walk limits and outside every blocked circle and box.
+[[nodiscard]] std::string layoutProblem(const SceneLayout& layout, const std::string& sceneName);
+// Checked when a scene is created: prints the problem and asserts (Debug builds).
+void validateLayout(const SceneLayout& layout, const std::string& sceneName);
+// std::clamp that tolerates an inverted range: it returns the range's midpoint and logs a
+// warning once instead of tripping MSVC's Debug assertion.
+[[nodiscard]] float safeClamp(float value, float low, float high);
 
 struct CameraFrame {
     Vec3 eye; // Camera position in world space.
@@ -119,8 +168,15 @@ public:
     void activateView(ViewMode view);
 
     // Scene selection works in any order; switching clamps the player into the new room.
+    // Both are ignored while the player is inside a portal world.
     void selectScene(SceneId scene);
     void toggleScene();
+
+    // Portal worlds are temporary rooms reached from the Relic Room. Entering one spawns the
+    // player at the layout's spawn point; leaving returns to the Relic Room at `position`.
+    void enterPortalWorld(const SceneLayout& layout);
+    void leavePortalWorld(Vec3 position, float yawRadians);
+    [[nodiscard]] bool inPortalWorld() const { return portalWorldLayout_.has_value(); }
 
     // External camera cuts (for example, an interaction) can temporarily override
     // navigation. Calling this with nullopt or returnToNavigation restores player control.
@@ -179,6 +235,7 @@ private:
     std::array<ScenePlayerState, 2> savedSceneStates_{};
     std::array<bool, keyCount> keysDown_{}; // Held-key state makes movement continuous.
     std::optional<CameraFrame> cameraOverride_; // Temporary close-up or scripted camera.
+    std::optional<SceneLayout> portalWorldLayout_; // Set while the player is in a portal world.
 };
 
 } // namespace sanctum

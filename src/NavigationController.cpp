@@ -1,7 +1,9 @@
 #include "sanctum/NavigationController.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
+#include <cstdio>
 #include <stdexcept>
 
 namespace sanctum {
@@ -14,33 +16,110 @@ constexpr float maxDeltaSeconds = 0.05F;
 constexpr float minThirdPersonDistance = 2.0F;
 constexpr float maxThirdPersonDistance = 5.0F;
 constexpr float scrollZoomStep = 0.35F;
+constexpr float playerClearance = 0.35F; // added around measured obstacle footprints
 
 // Room dimensions are world units; extents frame the room while walk* bounds limit movement.
-constexpr SceneLayout libraryLayout{
-    {0.0F, 0.0F, 0.0F},
-    -9.0F, 9.0F,
-    -11.0F, 11.0F,
-    6.0F,
-    -9.0F, 9.0F,
-    -11.0F, 11.0F,
-    {0.0F, 0.0F, 0.0F},
-    0.0F,
-    0.0F,
-    {0.0F, 0.0F, 0.0F}
+// The layouts hold a std::vector, so they are built on first use (function-local statics):
+// a NavigationController at namespace scope in another file (the demo's global) would
+// otherwise read them before their dynamic initialisation and see all zeros.
+SceneLayout makeLibraryLayout() {
+// The Library is the "library" model (assets/models/library): a gothic hall with a vaulted
+// nave, two rows of piers, wall bookcases under side galleries, an apse at +Z and a double
+// door in each side bay. It is scaled by libraryHallScale (5.2: the aisles under the
+// galleries get a 4 m ceiling) and stretched along Z by libraryHallStretchZ (2.0), so the
+// hall is about 23 m wide, 50 m long and 15.6 m tall; its
+// bounding box is centred on the origin; the extents are that box (the outermost walls:
+// apse and door bays included). Numbers below are in model units, measured from the
+// model's vertices relative to the box centre, and scaled here (z by libraryHallScaleZ):
+// - inner wall faces (bookcase fronts): x = -1.719 / +1.710, z = -2.180 (north) / +1.418
+//   (south); walk limits are 0.8 m inside them.
+// - blocked: eight piers (boxes), two small columns by the apse (circles) and the reading
+//   table (wooden_table model) on the rug in the nave; each grows by 0.35 m of clearance.
+// The player starts by the east door (model z = -1.461), facing west into the hall.
+constexpr float s = libraryHallScale;
+constexpr float sz = libraryHallScaleZ;
+const auto pier = [](float x, float z, float halfX, float halfZ) {
+    constexpr float k = libraryHallScale;
+    constexpr float kz = libraryHallScaleZ;
+    return BlockedBox{{x * k, 0.0F, z * kz}, halfX * k + playerClearance, halfZ * kz + playerClearance};
 };
+const float walkMaxX = 1.710F * s - 0.8F;
+return SceneLayout{
+    {0.0F, 0.0F, 0.0F},
+    -2.2392F * s, 2.2392F * s,
+    -2.4079F * sz, 2.4079F * sz,
+    3.0F * s,
+    -1.719F * s + 0.8F, walkMaxX,
+    -2.180F * sz + 0.8F, 1.418F * sz - 0.8F,
+    {walkMaxX - 0.4F, 0.0F, -1.461F * sz},
+    pi * 0.5F, // facing -X
+    {
+        // small columns at the apse (stretched to ovals: the circle covers the long side)
+        {{-1.072F * s, 0.0F, 1.033F * sz}, 0.044F * sz + playerClearance},
+        {{1.064F * s, 0.0F, 1.033F * sz}, 0.044F * sz + playerClearance},
+    },
+    {
+        pier(-1.287F, 0.428F, 0.067F, 0.115F), // west row, south to north
+        pier(-1.287F, -0.656F, 0.067F, 0.115F),
+        pier(-1.269F, -1.721F, 0.085F, 0.092F),
+        pier(-0.546F, -1.749F, 0.115F, 0.067F), // the two piers in front of the north bookcases
+        pier(0.538F, -1.749F, 0.115F, 0.067F),
+        pier(1.262F, -1.721F, 0.085F, 0.092F), // east row, north to south
+        pier(1.279F, -0.654F, 0.067F, 0.113F),
+        pier(1.279F, 0.428F, 0.067F, 0.115F),
+        // Reading table (wooden_table model, 1.81 m x 0.86 m), centred on the rug (model z = -0.41).
+        BlockedBox{{0.0F, 0.0F, libraryDeskZ()}, libraryTableHalfX + playerClearance,
+                   libraryTableHalfZ + playerClearance},
+    }
+};
+}
 
-constexpr SceneLayout relicRoomLayout{
+// The Relic Room is 24 m x 30 m and 9 m tall (inner wall faces at the extents).
+// Blocked circles: the central pedestal, then the nine columns of the gothic rotunda
+// (model scaled to 6 m, turned 20 degrees so a gap faces the spawn point). Column centres
+// were measured from the model's vertices at floor level; their plinths are 0.68 m wide.
+SceneLayout makeRelicRoomLayout() {
+return SceneLayout{
     {0.0F, 0.0F, 0.0F},
-    -8.0F, 8.0F,
-    -10.0F, 10.0F,
-    7.0F,
-    -5.3F, 5.3F,
-    -7.0F, 9.2F,
-    {0.0F, 0.0F, 8.0F},
+    -12.0F, 12.0F,
+    -15.0F, 15.0F,
+    9.0F,
+    -9.0F, 9.0F,
+    -11.0F, 13.5F,
+    {0.0F, 0.0F, 13.0F},
     0.0F,
-    1.0F,
-    {0.0F, 0.0F, 0.0F}
+    {
+        {{0.0F, 0.0F, 0.0F}, 1.0F},     // central pedestal
+        {{4.79F, 0.0F, -1.08F}, 0.7F},  // rotunda columns, anticlockwise seen from above
+        {{4.22F, 0.0F, 2.29F}, 0.7F},
+        {{1.67F, 0.0F, 4.49F}, 0.7F},
+        {{-1.70F, 0.0F, 4.53F}, 0.7F},
+        {{-4.31F, 0.0F, 2.38F}, 0.7F},
+        {{-4.96F, 0.0F, -0.93F}, 0.7F},
+        {{-3.32F, 0.0F, -3.88F}, 0.7F},
+        {{-0.12F, 0.0F, -5.08F}, 0.7F},
+        {{3.07F, 0.0F, -3.97F}, 0.7F},
+    }
 };
+}
+
+const SceneLayout& libraryLayout() {
+    static const SceneLayout layout = [] {
+        SceneLayout l = makeLibraryLayout();
+        validateLayout(l, "Library");
+        return l;
+    }();
+    return layout;
+}
+
+const SceneLayout& relicRoomLayout() {
+    static const SceneLayout layout = [] {
+        SceneLayout l = makeRelicRoomLayout();
+        validateLayout(l, "Relic Room");
+        return l;
+    }();
+    return layout;
+}
 
 float clampFiniteAspect(float aspectRatio) {
     // A minimized or not-yet-sized window can briefly report an invalid aspect ratio.
@@ -114,13 +193,80 @@ CameraFrame orthographicCamera(Vec3 eye, Vec3 target, Vec3 up,
 
 } // namespace
 
+std::string layoutProblem(const SceneLayout& l, const std::string& sceneName) {
+    auto fail = [&](const char* what) { return "Scene '" + sceneName + "': " + what; };
+    const bool finite = std::isfinite(l.minX) && std::isfinite(l.maxX) && std::isfinite(l.minZ) &&
+                        std::isfinite(l.maxZ) && std::isfinite(l.walkMinX) && std::isfinite(l.walkMaxX) &&
+                        std::isfinite(l.walkMinZ) && std::isfinite(l.walkMaxZ) && std::isfinite(l.height);
+    if (!finite) return fail("extents and walk limits must be finite");
+    if (!(l.minX < l.maxX)) return fail("minX must be less than maxX");
+    if (!(l.minZ < l.maxZ)) return fail("minZ must be less than maxZ");
+    if (!(l.height > 0.0F)) return fail("height must be greater than 0");
+    if (!(l.maxX - l.minX > 2.0F * cameraWallMargin) || !(l.maxZ - l.minZ > 2.0F * cameraWallMargin)) {
+        return fail("extents must be larger than 2 x the camera wall margin");
+    }
+    if (!(l.walkMinX <= l.walkMaxX) || !(l.walkMinZ <= l.walkMaxZ)) {
+        return fail("walk limits must have min <= max");
+    }
+    if (l.walkMinX < l.minX || l.walkMaxX > l.maxX || l.walkMinZ < l.minZ || l.walkMaxZ > l.maxZ) {
+        return fail("walk limits must lie inside the room extents");
+    }
+    for (const BlockedCircle& c : l.blockedCircles) {
+        if (!std::isfinite(c.center.x) || !std::isfinite(c.center.z) || !(c.radius > 0.0F)) {
+            return fail("blocked circles must be finite with a positive radius");
+        }
+    }
+    for (const BlockedBox& b : l.blockedBoxes) {
+        if (!std::isfinite(b.center.x) || !std::isfinite(b.center.z) || !(b.halfX > 0.0F) ||
+            !(b.halfZ > 0.0F)) {
+            return fail("blocked boxes must be finite with positive half sizes");
+        }
+    }
+    const Vec3 spawn = l.spawnPosition;
+    if (!(spawn.x >= l.walkMinX && spawn.x <= l.walkMaxX && spawn.z >= l.walkMinZ && spawn.z <= l.walkMaxZ)) {
+        return fail("the spawn point must lie inside the walk limits");
+    }
+    for (const BlockedCircle& c : l.blockedCircles) {
+        const float dx = spawn.x - c.center.x;
+        const float dz = spawn.z - c.center.z;
+        if (dx * dx + dz * dz < c.radius * c.radius) return fail("the spawn point is inside a blocked circle");
+    }
+    for (const BlockedBox& b : l.blockedBoxes) {
+        if (std::abs(spawn.x - b.center.x) < b.halfX && std::abs(spawn.z - b.center.z) < b.halfZ) {
+            return fail("the spawn point is inside a blocked box");
+        }
+    }
+    return {};
+}
+
+void validateLayout(const SceneLayout& layout, const std::string& sceneName) {
+    const std::string problem = layoutProblem(layout, sceneName);
+    if (!problem.empty()) {
+        std::fprintf(stderr, "Invalid SceneLayout: %s\n", problem.c_str());
+    }
+    assert(problem.empty() && "Invalid SceneLayout (see message above)");
+}
+
+float safeClamp(float value, float low, float high) {
+    if (low > high) {
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            std::fprintf(stderr, "Warning: clamp range [%g, %g] is inverted; using its midpoint.\n",
+                         static_cast<double>(low), static_cast<double>(high));
+        }
+        return (low + high) * 0.5F;
+    }
+    return std::clamp(value, low, high);
+}
+
 NavigationController::NavigationController(NavigationConfig config)
     : config_(config),
-      playerPosition_(libraryLayout.spawnPosition),
-      playerYawRadians_(libraryLayout.spawnYawRadians),
+      playerPosition_(libraryLayout().spawnPosition),
+      playerYawRadians_(libraryLayout().spawnYawRadians),
       savedSceneStates_{{
-          {libraryLayout.spawnPosition, libraryLayout.spawnYawRadians},
-          {relicRoomLayout.spawnPosition, relicRoomLayout.spawnYawRadians}
+          {libraryLayout().spawnPosition, libraryLayout().spawnYawRadians},
+          {relicRoomLayout().spawnPosition, relicRoomLayout().spawnYawRadians}
       }} {
     // Invalid speeds would make movement unpredictable, so reject them up front.
     if (!std::isfinite(config_.moveSpeed) || config_.moveSpeed < 0.0F ||
@@ -295,7 +441,7 @@ void NavigationController::activateView(ViewMode view) {
 }
 
 void NavigationController::selectScene(SceneId scene) {
-    if (scene == scene_) {
+    if (scene == scene_ || portalWorldLayout_) {
         return;
     }
     const auto indexFor = [](SceneId id) -> std::size_t {
@@ -315,6 +461,31 @@ void NavigationController::selectScene(SceneId scene) {
 void NavigationController::toggleScene() {
     // This convenience shortcut alternates rooms; direct selection is also available.
     selectScene(scene_ == SceneId::Library ? SceneId::RelicRoom : SceneId::Library);
+}
+
+void NavigationController::enterPortalWorld(const SceneLayout& layout) {
+    validateLayout(layout, "portal world");
+    portalWorldLayout_ = layout;
+    playerPosition_ = layout.spawnPosition;
+    playerYawRadians_ = layout.spawnYawRadians;
+    cameraOverride_.reset();
+    hitBoundaryThisFrame_ = false;
+    clampPlayerToScene();
+    snapThirdPersonEye();
+}
+
+void NavigationController::leavePortalWorld(Vec3 position, float yawRadians) {
+    if (!portalWorldLayout_) {
+        return;
+    }
+    portalWorldLayout_.reset();
+    scene_ = SceneId::RelicRoom;
+    playerPosition_ = position;
+    playerYawRadians_ = std::remainder(yawRadians, 2.0F * pi);
+    cameraOverride_.reset();
+    hitBoundaryThisFrame_ = false;
+    clampPlayerToScene();
+    snapThirdPersonEye();
 }
 
 void NavigationController::setCameraOverride(std::optional<CameraFrame> camera) {
@@ -362,6 +533,9 @@ RoomCutaway NavigationController::cutaway() const {
 }
 
 const SceneLayout& NavigationController::sceneLayout() const {
+    if (portalWorldLayout_) {
+        return *portalWorldLayout_;
+    }
     return layoutFor(scene_);
 }
 
@@ -369,11 +543,11 @@ const SceneLayout& NavigationController::layoutFor(SceneId scene) {
     // One layout lookup is shared by camera framing and edge clamping.
     switch (scene) {
     case SceneId::Library:
-        return libraryLayout;
+        return libraryLayout();
     case SceneId::RelicRoom:
-        return relicRoomLayout;
+        return relicRoomLayout();
     }
-    return libraryLayout;
+    return libraryLayout();
 }
 
 CameraFrame NavigationController::camera(float viewportAspectRatio) const {
@@ -429,24 +603,41 @@ bool NavigationController::clampPlayerToScene() {
     const float initialX = playerPosition_.x;
     const float initialZ = playerPosition_.z;
 
-    playerPosition_.x = std::clamp(playerPosition_.x, layout.walkMinX, layout.walkMaxX);
-    playerPosition_.z = std::clamp(playerPosition_.z, layout.walkMinZ, layout.walkMaxZ);
+    playerPosition_.x = safeClamp(playerPosition_.x, layout.walkMinX, layout.walkMaxX);
+    playerPosition_.z = safeClamp(playerPosition_.z, layout.walkMinZ, layout.walkMaxZ);
 
-    if (layout.obstacleRadius > 0.0F) {
-        const float dx = playerPosition_.x - layout.obstacleCenter.x;
-        const float dz = playerPosition_.z - layout.obstacleCenter.z;
+    for (const BlockedCircle& circle : layout.blockedCircles) {
+        const float dx = playerPosition_.x - circle.center.x;
+        const float dz = playerPosition_.z - circle.center.z;
         const float distSq = dx * dx + dz * dz;
-        const float radius = layout.obstacleRadius;
-        if (distSq < radius * radius) {
+        const float radius = circle.radius;
+        if (radius > 0.0F && distSq < radius * radius) {
             const float dist = std::sqrt(distSq);
             if (dist > 1e-5F) {
-                playerPosition_.x = layout.obstacleCenter.x + (dx / dist) * radius;
-                playerPosition_.z = layout.obstacleCenter.z + (dz / dist) * radius;
+                playerPosition_.x = circle.center.x + (dx / dist) * radius;
+                playerPosition_.z = circle.center.z + (dz / dist) * radius;
             } else {
-                playerPosition_.z = layout.obstacleCenter.z + radius;
+                playerPosition_.z = circle.center.z + radius;
             }
-            playerPosition_.x = std::clamp(playerPosition_.x, layout.walkMinX, layout.walkMaxX);
-            playerPosition_.z = std::clamp(playerPosition_.z, layout.walkMinZ, layout.walkMaxZ);
+            playerPosition_.x = safeClamp(playerPosition_.x, layout.walkMinX, layout.walkMaxX);
+            playerPosition_.z = safeClamp(playerPosition_.z, layout.walkMinZ, layout.walkMaxZ);
+        }
+    }
+
+    for (const BlockedBox& box : layout.blockedBoxes) {
+        const float dx = playerPosition_.x - box.center.x;
+        const float dz = playerPosition_.z - box.center.z;
+        const float overlapX = box.halfX - std::abs(dx);
+        const float overlapZ = box.halfZ - std::abs(dz);
+        if (overlapX > 0.0F && overlapZ > 0.0F) {
+            // Leave through the side the player is closest to.
+            if (overlapX < overlapZ) {
+                playerPosition_.x = box.center.x + (dx < 0.0F ? -box.halfX : box.halfX);
+            } else {
+                playerPosition_.z = box.center.z + (dz < 0.0F ? -box.halfZ : box.halfZ);
+            }
+            playerPosition_.x = safeClamp(playerPosition_.x, layout.walkMinX, layout.walkMaxX);
+            playerPosition_.z = safeClamp(playerPosition_.z, layout.walkMinZ, layout.walkMaxZ);
         }
     }
 
@@ -499,9 +690,8 @@ Vec3 NavigationController::desiredThirdPersonEye() const {
     const Vec3 right{std::cos(playerYawRadians_), 0.0F, -std::sin(playerYawRadians_)};
     Vec3 eye = add(add(playerPosition_, scale(horizontalForward, -thirdPersonDistance_)),
                    add(scale(right, 0.45F), {0.0F, 2.25F, 0.0F}));
-    constexpr float wallMargin = 0.25F;
-    eye.x = std::clamp(eye.x, layout.minX + wallMargin, layout.maxX - wallMargin);
-    eye.z = std::clamp(eye.z, layout.minZ + wallMargin, layout.maxZ - wallMargin);
+    eye.x = safeClamp(eye.x, layout.minX + cameraWallMargin, layout.maxX - cameraWallMargin);
+    eye.z = safeClamp(eye.z, layout.minZ + cameraWallMargin, layout.maxZ - cameraWallMargin);
     eye.y = std::max(eye.y, layout.center.y + 0.5F);
     return eye;
 }

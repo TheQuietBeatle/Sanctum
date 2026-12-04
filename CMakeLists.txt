@@ -1,10 +1,12 @@
-cmake_minimum_required(VERSION 3.16)
+﻿cmake_minimum_required(VERSION 3.16)
 project(SanctumNavigation LANGUAGES C CXX)
 
 # Reusable navigation and overlay logic; this library does not need a window system.
 add_library(sanctum_navigation
     src/NavigationController.cpp
     src/ViewOverlay.cpp
+    src/Portal.cpp
+    src/PortalScene.cpp
 )
 target_include_directories(sanctum_navigation PUBLIC include)
 target_compile_features(sanctum_navigation PUBLIC cxx_std_17)
@@ -17,7 +19,7 @@ if(BUILD_TESTING)
     add_test(NAME sanctum_navigation_tests COMMAND sanctum_navigation_tests)
 endif()
 
-# Interactive OpenGL 3.3 demo. GLFW and GLM are downloaded on the first configure;
+# Interactive OpenGL 3.3 demo. GLFW, GLM and Assimp are downloaded on the first configure;
 # glad (the GL loader) and stb (image loading, HUD font) are vendored in third_party/.
 option(SANCTUM_BUILD_DEMO "Build the OpenGL navigation demo" ON)
 if(SANCTUM_BUILD_DEMO)
@@ -38,7 +40,25 @@ if(SANCTUM_BUILD_DEMO)
     FetchContent_Declare(glm
         URL https://github.com/g-truc/glm/archive/refs/tags/1.0.1.zip)
 
-    FetchContent_MakeAvailable(glfw glm)
+    # Assimp (pinned) loads the .obj/.fbx/.gltf models; only those three importers are built.
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    set(ASSIMP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(ASSIMP_BUILD_ASSIMP_TOOLS OFF CACHE BOOL "" FORCE)
+    set(ASSIMP_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
+    set(ASSIMP_INSTALL OFF CACHE BOOL "" FORCE)
+    set(ASSIMP_NO_EXPORT ON CACHE BOOL "" FORCE)
+    set(ASSIMP_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
+    set(ASSIMP_INJECT_DEBUG_POSTFIX OFF CACHE BOOL "" FORCE)
+    set(ASSIMP_BUILD_ZLIB ON CACHE BOOL "" FORCE)
+    set(ASSIMP_BUILD_USE_CCACHE OFF CACHE BOOL "" FORCE) # its global ccache launcher breaks NMake/MSVC builds
+    set(ASSIMP_BUILD_ALL_IMPORTERS_BY_DEFAULT OFF CACHE BOOL "" FORCE)
+    set(ASSIMP_BUILD_OBJ_IMPORTER ON CACHE BOOL "" FORCE)
+    set(ASSIMP_BUILD_FBX_IMPORTER ON CACHE BOOL "" FORCE)
+    set(ASSIMP_BUILD_GLTF_IMPORTER ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(assimp
+        URL https://github.com/assimp/assimp/archive/refs/tags/v5.4.3.zip)
+
+    FetchContent_MakeAvailable(glfw glm assimp)
 
     add_library(glad STATIC third_party/glad/src/gl.c)
     target_include_directories(glad PUBLIC third_party/glad/include)
@@ -46,9 +66,12 @@ if(SANCTUM_BUILD_DEMO)
     add_executable(sanctum_navigation_demo
         src/NavigationDemoGL.cpp
         src/Texture.cpp
+        src/Model.cpp
+        src/Animator.cpp
+        src/RoomBuilder.cpp
     )
     target_include_directories(sanctum_navigation_demo PRIVATE src third_party/stb)
-    target_link_libraries(sanctum_navigation_demo PRIVATE sanctum_navigation glad glfw glm::glm)
+    target_link_libraries(sanctum_navigation_demo PRIVATE sanctum_navigation glad glfw glm::glm assimp::assimp)
     # Copy assets/ next to the executable so every file is loaded relative to the exe.
     add_custom_command(TARGET sanctum_navigation_demo POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory

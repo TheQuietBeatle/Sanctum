@@ -1,0 +1,11 @@
+Model Information:
+* title:	Medevial Pillar
+* source:	https://sketchfab.com/3d-models/medevial-pillar-f674051700af47f2a9f77e1e4b68b9b0
+* author:	Sousinho (https://sketchfab.com/sousinho)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Medevial Pillar" (https://sketchfab.com/3d-models/medevial-pillar-f674051700af47f2a9f77e1e4b68b9b0) by Sousinho (https://sketchfab.com/sousinho) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
