@@ -8,14 +8,14 @@
 | [Magic Ring - Green](https://sketchfab.com/3d-models/magic-ring-green-4ed3858327434583b2bb9e8e4a641a9a) | Relic Room (spell circle) | [Noob Model :D](https://sketchfab.com/koontanch) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [Gothic Structures - Round Version](https://sketchfab.com/3d-models/gothic-structures-round-version-88cdaa95723449d4ab8ee64632a2c91a) | Relic Room (rotunda) | [Samuel Francis Johnson (Oneironauticus)](https://sketchfab.com/oneironauticus) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [Flying Magic Book](https://sketchfab.com/3d-models/flying-magic-book-95ee5c76e08442a5ad00e2b02a8270b9) | Relic Room (spellbook) | [Organization](https://sketchfab.com/organizationx) | [CC-BY-SA-4.0](http://creativecommons.org/licenses/by-sa/4.0/) |
-| [Stylized Medieval Window](https://sketchfab.com/3d-models/stylized-medieval-window-d1f123d0f1864c7f8f1a338309d2020a) | Library (reserved, not placed: the hall has its own windows) | [fresherator2](https://sketchfab.com/fresherator2) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
+| [Stylized Medieval Window](https://sketchfab.com/3d-models/stylized-medieval-window-d1f123d0f1864c7f8f1a338309d2020a) | Library (east wall, gallery level; the moonlight comes through it) | [fresherator2](https://sketchfab.com/fresherator2) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [Magic book set](https://sketchfab.com/3d-models/magic-book-set-ee1747b4d426446ba5f14bcf2aec8400) | Library (on the reading table) | [evildeer](https://sketchfab.com/evildeer) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [library](https://sketchfab.com/3d-models/library-7fc61f0d65ee49d0b2904e85d1fa520e) | Library (the whole hall) | [Pasha](https://sketchfab.com/Pasha.) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [Wooden Table](https://sketchfab.com/3d-models/wooden-table-f4da357d28184679915a50c19128e1db) | Library (reading table) | [Dasamura](https://sketchfab.com/Dasamura) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [Victor von Doom](https://sketchfab.com/3d-models/victor-von-doom-ad36ba22e3744acdaf4d724b58408a6a) | Library (the stalker) | [Little Cammie](https://sketchfab.com/Ca271m) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [Torch](https://sketchfab.com/3d-models/torch-a3b8085436d14977a69f965859d96575) | Library (wall torch on the west middle pier) | [DJMaesen](https://sketchfab.com/bumstrum) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
-| [Wooden dome from Longfusi](https://sketchfab.com/3d-models/wooden-dome-from-longfusi-7eb5d309a96e4c38a94926aeeb9b4e6a) | Library (canopy over the reading table) | [Di Luo 罗迪](https://sketchfab.com/dluo) | **[CC-BY-NC-4.0](http://creativecommons.org/licenses/by-nc/4.0/): non-commercial only** |
-| [Stone Column](https://sketchfab.com/3d-models/stone-column-da28e89fcb5649a687cf32075bfe7da9) | Relic Room (standalone column by the entrance path) | [Elisey](https://sketchfab.com/dwelfster) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
+| [Wooden dome from Longfusi](https://sketchfab.com/3d-models/wooden-dome-from-longfusi-7eb5d309a96e4c38a94926aeeb9b4e6a) | Relic Room (carved ceiling over the altar) | [Di Luo 罗迪](https://sketchfab.com/dluo) | **[CC-BY-NC-4.0](http://creativecommons.org/licenses/by-nc/4.0/): non-commercial only** |
+| [Stone Column](https://sketchfab.com/3d-models/stone-column-da28e89fcb5649a687cf32075bfe7da9) | Relic Room (altar in the centre, shaft cut down) | [Elisey](https://sketchfab.com/dwelfster) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [Doctor Strange(Textured)(Rigged)](https://sketchfab.com/3d-models/doctor-strangetexturedrigged-f45da068ab5943d290de77eab4986ed6) | Player character (both scenes) | [CAPTAAINR](https://sketchfab.com/CAPTAAINR) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
 
 Changes: the Medevial Pillar textures were resized from 4096 px to 2048 px and saved as
@@ -40,8 +40,20 @@ was removed and the image URI pointed back to `textures/`.
 
 Victor von Doom: `material_2_specularf0.png` (4096 px) was resized to 2048 px and saved as
 `material_2_specularf0.jpg` (quality 90), with `scene.gltf` updated; the demo raises his right
-arm at load time (GPU skinning), the files are otherwise unchanged. Torch and Stone Column are
-unchanged (all textures 2048 px).
+arm at load time (GPU skinning), the files are otherwise unchanged. Torch is unchanged (all
+textures 2048 px).
+
+Stone Column: used as the Relic Room altar from a modified copy, `scene_altar.gltf` /
+`scene_altar.bin` (the original `scene.gltf` / `scene.bin` are kept unchanged). The shaft was
+cut, not scaled: every vertex above 1.753 model units was moved down by 1.053 and the vertices
+between 0.70 and 1.753 collapsed onto 0.70, so the base and capital keep their exact shape
+(height 2.46 -> 1.41 units). The shaft's UVs are an atlas of small islands (not mapped along
+the height), and no triangle spans the removed band, so the UVs were kept and nothing is
+stretched. The textures are shared with the original.
+
+Stylized Medieval Window and Wooden dome from Longfusi are used unchanged apart from the notes
+above; the demo discards the dome scan's ragged outer edge at draw time (a world-space box in
+the shader), not in the file.
 
 ## Textures (`assets/textures`)
 

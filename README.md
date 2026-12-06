@@ -22,14 +22,11 @@ placed by their measured bounding boxes:
   `makeLibraryLayout()` in `src/NavigationController.cpp`). The Top, Front and Side views
   cut the hall open with a plane (ceiling, +Z wall, +X wall). The player starts by the east
   door, facing west. Library models are listed in `libraryModels()` (`src/SceneModels.cpp`):
-  5 unique models placed (hall, wooden table, magic book set, wall torch, wooden dome canopy)
+  5 unique models placed (hall, wooden table, magic book set, wall torch, medieval window)
   plus Victor von Doom (drawn by the stalker, below), so 6 in all, none shared with the Relic
-  Room; the medieval window is reserved but not placed (the hall has its own windows). The
-  wall torch hangs on the west middle pier at about 2 m (its flickering candle light sits on
-  the flame); the carved wooden caisson ceiling scan hangs as a 5 m canopy over the reading
-  table, its underside at 3.2 m (hidden in the Top view), simplified to 126k triangles by
-  gltfpack (`scene_simplified.gltf`; the original is kept), with the table spotlight hung
-  just under it.
+  Room. The wall torch hangs on the west middle pier at about 2 m (its flickering candle light
+  sits on the flame); the medieval window (3.6 m tall) is on the east wall at gallery level
+  (x 8.66, z 3, sill 5.4 m), and the moonlight comes in through it.
   **Victor von Doom stalks the Library** (`DoomStalker`, `include/sanctum/DoomStalker.hpp`):
   hidden for 20-45 s, he fades in (a dissolve with a green edge, 0.6 s) at one of 8 hand-picked
   spawn points (`libraryDoomSpawns()`, printed at startup) that is 5-14 m away, out of the
@@ -38,21 +35,24 @@ placed by their measured bounding boxes:
   additive glow and a flickering green point light that lights him and the shelves around
   him); he vanishes (halo flare, then fade, 0.4 s) when stared at for 1.5 s, approached within
   3 m, after 8 s, or with E. The first time he is in view in an appearance logs
-  `[Scare] Doom seen at point N` and calls `playSting()` (an empty hook for sound); the demo
-  has no screen vignette yet, so the green vignette pulse is only a timer
-  (`gDoomVignettePulse`). His blocked circle (r 0.87) and E target exist only while he is
+  `[Scare] Doom seen at point N`, calls `playSting()` (an empty hook for sound) and pulses
+  the screen vignette's edges green for 0.6 s. The vignette (darkened edges, strength 0.35)
+  is always on, in both scenes; its strength and the pulse are in `DoomStalkerConfig`
+  (`vignetteStrength`, `vignetteInner`, `vignetteColor`, `vignetteSeconds`,
+  `vignettePulseStrength`). His blocked circle (r 0.87) and E target exist only while he is
   there. F7 makes him appear now, F8 turns him on and off. Every timing, distance and colour
   is in `DoomStalkerConfig`.
   Lighting is dark and horror-like, and every value lives in one `LibraryLighting` struct
   (`src/LibraryLighting.hpp`, mutable at run time as `gLibraryLighting` for horror mode):
   near-black ambient and exponential fog, four flickering candles (reading table, candelabra
-  by the west apse column, the entrance pier sconce, the wall torch), one masked moon beam across the nave, a 12/18
+  by the west apse column, the entrance pier sconce, the wall torch), one moon beam through the medieval window (45 degrees up from the east, masked to the
+  window's opening, landing as a strip on the nave floor south of the table), a 12/18
   degree spotlight on the book set, and a pulsing green `entranceLight` at the east door
   with an emissive doorframe rim and floor mist. Colours there are display sRGB values,
   converted to linear for lighting. Fog is off in the fixed (orthographic) views.
 - **Relic Room** (24 m x 30 m, 9 m tall): stone walls built in code (`src/RoomBuilder.cpp`)
   with burial niches, clerestory windows onto a night sky and an entrance recess; a gothic
-  rotunda around the pedestal and spell circle; a flying spellbook; four picture frames on
+  rotunda around the altar and spell circle; a flying spellbook; four picture frames on
   the long walls (the downloaded pillar gateway and three stone arches built in code), each
   showing a photo of another place, like a window of the Sanctum onto another city. The
   photos are `assets/textures/locations/location1.jpg` .. `location4.jpg`: dropping a file
@@ -61,16 +61,28 @@ placed by their measured bounding boxes:
   inside its opening without stretching (black letterbox), lit like any surface plus a faint
   glow of its own (emissive 0.35, still fogged), with a very slow 0.002 UV shimmer
   (`relicRoomPictures()` and `fitPicture()` in `src/SceneModels.cpp`). Only real downloaded
-  models are placed: `relicRoomModels()` lists 5 (pillar frame, spell circle, rotunda,
-  spellbook, and a 3 m stone column by the entrance path, blocked with r 1.2).
+  models are placed: `relicRoomModels()` lists 6 (pillar frame, spell circle, rotunda,
+  spellbook, the stone column altar and the carved wooden ceiling). The altar in the middle
+  (blocked circle r 1.0) is the stone column with its shaft cut out, not scaled
+  (`scene_altar.gltf`: base and capital keep their shape), 1.12 m tall and 1.0 m wide; it
+  replaces the old code-built pedestal. The carved ceiling is the wooden dome scan (gltfpack-
+  simplified to 126k triangles) hung carved face down under the 9 m ceiling, turned -25.5
+  degrees so its carving is square with the room, the dragon medallion over the altar. The
+  rotunda has no dome of its own (it is an open ring of arches, 6 m tall), so the panel
+  hangs above it (lowest point 6.3 m). Only its clean 11.6 m carved square is drawn (the
+  model shader discards the scan's ragged edges outside a world box), and a code-built
+  wooden coffer (skirt boards from the ceiling down to 6.2 m and a moulding at their foot)
+  hides the cut. It is hidden in the Top view, and the near skirt boards are cut away in the
+  Front and Side views.
   Lighting matches the Library's horror mood, with every value in one `RelicRoomLighting`
   struct (`src/RelicRoomLighting.hpp`, mutable at run time as `gRelicRoomLighting`): ambient
   0.008, fog (0.01, 0.01, 0.015) with exponential density 0.07, pale moonlight (0.45, 0.55,
   0.9) x 0.25 through the four east clerestory windows only (strips on the floor and the
   window reveals), four warm flickering candles (1.0, 0.55, 0.2; attenuation 1.0 / 0.7 /
-  1.8) in the west niche, by the stone column spot, by the Location 4 frame and by the
-  spellbook, and a 12/18 degree spotlight down onto the pedestal, the brightest spot in the
-  room. Same gamma and `[` / `]` exposure as the Library; fog is off in the fixed views.
+  1.8) in the west niche, beside the altar, by the Location 4 frame and by the spellbook, a
+  12/18 degree spotlight down onto the altar, the brightest spot in the room, and a faint warm
+  uplight just above the altar (intensity 0.2, attenuation 1 / 0 / 0.012) so the carved
+  ceiling is only just readable from below. Same gamma and `[` / `]` exposure as the Library; fog is off in the fixed views.
 
 Model textures larger than 2048 px are halved at load time to save GPU memory.
 The player is Doctor Strange (`assets/models/doctor_strangetexturedrigged`, rigged glTF,

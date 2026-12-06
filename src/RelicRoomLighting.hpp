@@ -8,8 +8,9 @@
 //
 // Mood: as dark as the Library. Near-black ambient and fog that swallows the far walls; pale
 // moonlight in strips through the east clerestory windows; four short-range flickering candles,
-// each lighting one feature; a narrow spotlight that makes the central pedestal the brightest
-// spot in the room; the four location pictures glow faintly, like windows to other places.
+// each lighting one feature; a narrow spotlight that makes the central altar the brightest
+// spot in the room; a faint warm uplight from the altar so the carved ceiling is just readable;
+// the four location pictures glow faintly, like windows to other places.
 
 #include "LibraryLighting.hpp"
 
@@ -36,15 +37,27 @@ struct RelicMoonLight {
     bool enabled{true};
 };
 
+// A steady point light (no flicker).
+struct LampLight {
+    glm::vec3 position{};
+    glm::vec3 color{1.0F, 0.7F, 0.42F};
+    float intensity{0.2F};
+    LightAttenuation attenuation{1.0F, 0.0F, 0.012F};
+    bool enabled{true};
+};
+
 struct RelicRoomLighting {
     glm::vec3 ambient{0.008F, 0.008F, 0.008F};
     glm::vec3 fogColor{0.01F, 0.01F, 0.015F};
     float fogDensity{0.07F}; // exponential: visibility = exp(-density * distance)
     RelicMoonLight moon;
-    // Candles: [0] west niche, [1] beside the stone column, [2] beside the Location 4 frame,
+    // Candles: [0] west niche, [1] beside the altar, [2] beside the Location 4 frame,
     // [3] beside the spellbook. Warm, short range (1.0 / 0.7 / 1.8), flickering.
     std::array<CandleLight, 4> candles{};
     SpotLight spot;
+    // Faint warm light just above the altar, reaching the carved ceiling 7 m up (about 1/40
+    // of the spotlight's strength on the altar; the carving is only just readable).
+    LampLight uplight;
     float pictureEmissive{0.35F};  // the location pictures' own glow (still fogged)
     float pictureShimmer{0.002F};  // UV offset amplitude: offset = pictureShimmer * sin(t)
     float modelGlow{0.6F};         // emissive strength of glowing models (the spell circle)
@@ -55,14 +68,9 @@ namespace relic_props {
 // West wall niche at z = 0: opening 1.6 m wide, sill 0.6 m, 0.45 m deep (back at x = -12.45).
 // The candle stands on the sill, 0.2 m in from the room-side edge of the niche.
 inline glm::vec3 nicheCandleBase() { return {-12.2F, 0.6F, 0.0F}; }
-// The standalone stone column near the entrance (east side), and the iron candle stand
-// beside it (inside the column's blocked circle, on the side facing the spawn).
-inline glm::vec3 columnPosition() {
-    const Vec3 c = relicColumnPosition();
-    return {c.x, c.y, c.z};
-}
-// Beside the column's south-west corner (its base is 1.53 m square), inside its blocked circle.
-inline glm::vec3 columnStandBase() { return columnPosition() + glm::vec3(-1.0F, 0.0F, 0.5F); }
+// Iron candle stand beside the altar (its base is 1.0 m square, blocked circle r 1.0), on the
+// side facing the spawn and the rotunda's gap, just inside the spell circle.
+inline glm::vec3 altarStandBase() { return {1.05F, 0.0F, 0.85F}; }
 // Candle stand just in front of the Location 4 arch (x = 10.8, z = 5, opening 1.8 m), by its
 // south pier, outside the walkable area (x > 9).
 inline glm::vec3 pictureStandBase() { return {10.0F, 0.0F, 6.5F}; }
@@ -70,8 +78,8 @@ inline glm::vec3 pictureStandBase() { return {10.0F, 0.0F, 6.5F}; }
 inline glm::vec3 spellbookStandBase() { return {-6.9F, 0.0F, 8.1F}; }
 constexpr float standHeight = 1.25F;  // iron stand; the candle on top adds 0.2 m
 constexpr float candleHeight = 0.2F;
-// Top of the central pedestal (code-built: 1.0 m block and a 0.08 m slab).
-inline glm::vec3 pedestalTop() { return {0.0F, 1.07F, 0.0F}; }
+// Top of the altar (the cut-down stone column's capital) at the room centre.
+inline glm::vec3 altarTop() { return {0.0F, relicAltarHeight, 0.0F}; }
 } // namespace relic_props
 
 // The default (dark, horror-like) Relic Room lighting.
@@ -85,7 +93,7 @@ inline RelicRoomLighting makeRelicRoomLighting() {
     l.candles[0].position = p::nicheCandleBase() + flame + glm::vec3(0.15F, 0.0F, 0.0F); // just outside the niche
     l.candles[0].intensity = 2.2F;
     l.candles[0].seed = 0.0F;
-    l.candles[1].position = p::columnStandBase() + onStand + flame;
+    l.candles[1].position = p::altarStandBase() + onStand + flame;
     l.candles[1].intensity = 2.6F;
     l.candles[1].seed = 1.7F;
     l.candles[2].position = p::pictureStandBase() + onStand + flame;
@@ -99,14 +107,17 @@ inline RelicRoomLighting makeRelicRoomLighting() {
         c.attenuation = {1.0F, 0.7F, 1.8F};
     }
 
-    // Narrow spotlight from high above, straight down onto the pedestal.
-    l.spot.target = p::pedestalTop();
-    l.spot.position = p::pedestalTop() + glm::vec3(0.0F, 7.5F, 0.0F);
+    // Narrow spotlight from high above (just under the carved ceiling), straight down onto
+    // the altar.
+    l.spot.target = p::altarTop();
+    l.spot.position = p::altarTop() + glm::vec3(0.0F, 7.0F, 0.0F);
     l.spot.color = {1.0F, 0.92F, 0.8F};
     l.spot.intensity = 3.0F;
     l.spot.innerDegrees = 12.0F;
     l.spot.outerDegrees = 18.0F;
     l.spot.attenuation = {1.0F, 0.0F, 0.02F};
+
+    l.uplight.position = p::altarTop() + glm::vec3(0.0F, 0.25F, 0.0F);
     return l;
 }
 

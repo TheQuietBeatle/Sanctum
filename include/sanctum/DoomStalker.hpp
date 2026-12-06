@@ -83,9 +83,13 @@ struct DoomStalkerConfig {
     std::array<float, 3> dissolveEdgeColor{0.2F, 1.0F, 0.3F};
     float dissolveEdgeEmissive{2.5F};
 
-    // Scare event: a green vignette pulse, if the renderer has a vignette (the demo has none).
+    // Screen vignette (always on, both scenes): edges darkened by this much (0 = off, 1 = black).
+    float vignetteStrength{0.35F};
+    float vignetteInner{0.45F};     // radius (0 centre .. 1 corner) where the darkening starts
+    // Scare event: the vignette's edges pulse green (up in the first third, then fade).
     std::array<float, 3> vignetteColor{0.2F, 1.0F, 0.3F};
     float vignetteSeconds{0.6F};
+    float vignettePulseStrength{0.55F}; // peak green added at the edges
 
     unsigned seed{0}; // 0 = random each run
 };

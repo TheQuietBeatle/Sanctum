@@ -51,16 +51,26 @@ constexpr float libraryBookSetYawDegrees = 20.0F;
 // Where the set's footprint is centred on the tabletop (x/z), and the table top (y).
 [[nodiscard]] Vec3 libraryBookSetCenter();
 
-// Relic Room stone column (floor point; blocked circle r 1.2 in the layout).
-[[nodiscard]] Vec3 relicColumnPosition();
+// Relic Room altar: the stone column with its shaft cut down, at the room centre.
+constexpr float relicAltarHeight = 1.12F; // 1.0 m wide at this height
+// Relic Room carved ceiling (wooden dome scan): scale 0.85 (19.151 model units wide),
+// drawn only inside a square of +-relicCeilingHalfSize around its centre (axis-aligned once
+// turned), framed by a wooden coffer whose skirt reaches down to relicCeilingFrameBottom.
+constexpr float relicCeilingWidth = 19.151F * 0.85F;
+constexpr float relicCeilingYawDegrees = -25.5F;
+constexpr float relicCeilingHalfSize = 5.8F;
+constexpr float relicCeilingFrameBottom = 6.2F;
+[[nodiscard]] Vec3 relicCeilingCenter();
+// Library medieval window: on the east wall at gallery level, 3.6 m tall (1.46 m wide).
+constexpr float libraryWindowWallX = 8.66F;
+constexpr float libraryWindowSill = 5.4F;
+constexpr float libraryWindowHeight = 3.6F;
+constexpr float libraryWindowZ = 3.0F;
+[[nodiscard]] Vec3 libraryWindowBase();
 // Library wall torch: bounding-box base on the west middle pier, and its flame (light) point.
 constexpr float libraryTorchHeight = 0.80F; // with its flame cards; the torch itself is 0.6 m
 [[nodiscard]] Vec3 libraryTorchBase();
 [[nodiscard]] Vec3 libraryTorchFlame();
-// Library canopy (wooden dome scan) over the reading table.
-constexpr float libraryCanopyWidth = 5.0F;
-constexpr float libraryCanopyUnderside = 3.2F;
-[[nodiscard]] Vec3 libraryCanopyCenter();
 // Model placement point: the set's base centre. Turned 20 degrees, the set's real outline
 // (measured from its vertices: 0.925 m x 0.722 m) is centred 0.0251 m towards -X and
 // 0.0218 m towards -Z of that point, so the point is shifted back by the same amount.

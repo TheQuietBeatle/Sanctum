@@ -25,10 +25,20 @@ const std::vector<ModelSlot>& relicRoomModels() {
         // Hovers over its stone block, its pages turned towards the room centre.
         {"Flying spellbook", "models/flying_magic_book/scene.gltf",
          {-6.0F, 1.05F, 9.0F}, -33.7F, 0.7F, SizeMode::Height},
-        // One standalone feature column east of the entrance path, 3 m tall (1.53 m square
-        // base); blocked circle r 1.2 in the Relic Room layout; a candle stand lights it.
-        {"Stone column", "models/stone_column/scene.gltf",
-         relicColumnPosition(), 0.0F, 3.0F, SizeMode::Height},
+        // The altar in the middle of the room, in place of the old code-built pedestal (same
+        // blocked circle, r 1.0): the stone column cut down (scene_altar.gltf: the shaft cut, base
+        // and capital unchanged; the original is kept), 1.12 m tall, 1.0 m wide. The pedestal
+        // spotlight points at its top.
+        {"Stone column altar", "models/stone_column/scene_altar.gltf",
+         {0.0F, 0.0F, 0.0F}, 0.0F, relicAltarHeight, SizeMode::Height},
+        // Carved wooden ceiling (wooden dome scan, simplified by gltfpack to 126k triangles)
+        // as the room's ceiling centrepiece: carved face down, turned -25.5 degrees so its
+        // carved square is square with the room, the dragon medallion over the altar. Only
+        // the clean carved square (relicCeilingHalfSize each way) is drawn; a code-built
+        // wooden coffer frame hides its cut edge. See relicCeilingCenter().
+        {"Carved wooden ceiling", "models/wooden_dome_from_longfusi/scene_simplified.gltf",
+         relicCeilingCenter(), relicCeilingYawDegrees, relicCeilingWidth, SizeMode::Width, 0.0F, 0.0F, true, false,
+         1.0F, true},
     };
     return slots;
 }
@@ -43,10 +53,10 @@ const std::vector<ModelSlot>& libraryModels() {
         {"Library hall", "models/library/scene.gltf",
          {0.0F, -0.0075F * libraryHallScale, 0.0F}, 0.0F, 3.0F * libraryHallScale, SizeMode::Height, 0.0F, 0.0F,
          true, true, libraryHallStretchZ},
-        // Reserved for the Library; not placed. Its old spot (the code-built back wall at
-        // z = -15.9) is outside the hall, which has its own windows.
+        // On the east wall at gallery level, where the moon (high in the east) shines in: the
+        // Library's moonlight mask is this window's opening (LibraryLighting).
         {"Medieval window", "models/stylized_medieval_window/scene.gltf",
-         {}, 0.0F, 5.5F, SizeMode::Height, 0.0F, 0.0F, false},
+         libraryWindowBase(), 90.0F, libraryWindowHeight, SizeMode::Height},
         // Reading table on the rug in the nave (blocked box in the Library layout).
         {"Wooden table", "models/wooden_table/scene.gltf",
          {0.0F, 0.0F, libraryDeskZ()}, 0.0F, libraryTableHeight, SizeMode::Height},
@@ -59,16 +69,25 @@ const std::vector<ModelSlot>& libraryModels() {
         // flickering candle light (LibraryLighting candles[3]) sits on the flame.
         {"Wall torch", "models/torch/scene.gltf",
          libraryTorchBase(), 90.0F, libraryTorchHeight, SizeMode::Height},
-        // Carved wooden caisson ceiling (a photogrammetry scan, simplified by gltfpack from
-        // 664k to 126k triangles: scene_simplified.gltf; the original is kept) hung as a 5 m
-        // canopy over the reading table: centred on the table, its underside 3.2 m up.
-        {"Wooden dome canopy", "models/wooden_dome_from_longfusi/scene_simplified.gltf",
-         libraryCanopyCenter(), 0.0F, libraryCanopyWidth, SizeMode::Width, 0.0F, 0.0F, true, false, 1.0F, true},
     };
     return slots;
 }
 
-Vec3 relicColumnPosition() { return {4.5F, 0.0F, 11.0F}; }
+Vec3 relicCeilingCenter() {
+    // Width mode centres the model's bounding box on this point. Measured from the scan
+    // (scale 0.85): its highest point is 1.934 m above the box centre, so the centre at 7.036
+    // puts the top 3 cm under the 9 m ceiling; inside the drawn square the panel stays above
+    // 6.31 m (the rotunda's top is at 6.0 m), and over the rotunda ring above 6.84 m. The
+    // dragon medallion sits 0.13 m off the box centre: after the turn, this offset centres it
+    // over the altar at (0, 0).
+    return {0.059F, 7.036F, 0.113F};
+}
+
+Vec3 libraryWindowBase() {
+    // East wall at gallery level: its inner face is at x = 8.66 (measured on the hall model,
+    // y 5.1-9.3). The window (0.22 m deep at this size) stands just in front of it.
+    return {libraryWindowWallX - 0.13F, libraryWindowSill, libraryWindowZ};
+}
 
 Vec3 libraryTorchBase() {
     // Measured: the plate (model z = 0) is 0.264 model units behind the bounding box centre,
@@ -83,12 +102,6 @@ Vec3 libraryTorchFlame() {
     // from the box centre.
     const Vec3 b = libraryTorchBase();
     return {b.x + 0.107F, b.y + 0.626F, b.z};
-}
-
-Vec3 libraryCanopyCenter() {
-    // Width mode centres the bounding box: the canopy (19.15 x 4.55 x 19.0 model units, so
-    // 1.19 m deep at 5 m wide) centre is half its depth above the 3.2 m underside.
-    return {0.0F, libraryCanopyUnderside + 0.5F * libraryCanopyWidth * 4.551F / 19.151F, libraryDeskZ()};
 }
 
 Vec3 libraryBookSetCenter() {

@@ -341,6 +341,7 @@ uniform float uAlphaCutoff;
 uniform vec4 uClipPlane;            // discards where dot(xyz, world pos) > w (room cutaways)
 uniform float uDissolve;            // 0 solid .. 1 gone: fragments below a noise threshold vanish
 uniform vec3 uDissolveEdge;         // glow along the dissolving edge (linear colour * strength)
+uniform vec4 uKeepBox;              // xy = centre (world x, z), zw = half size; z <= 0: keep all
 float dissolveHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 float dissolveNoise(vec3 p) {
     vec3 i = floor(p);
@@ -353,6 +354,7 @@ float dissolveNoise(vec3 p) {
 }
 void main() {
     if (dot(uClipPlane.xyz, vPos) > uClipPlane.w) discard;
+    if (uKeepBox.z > 0.0 && any(greaterThan(abs(vPos.xz - uKeepBox.xy), uKeepBox.zw))) discard;
     float dissolveEdge = 0.0;
     if (uDissolve > 0.0) {
         float n = dissolveNoise(vPos * 7.0) * 0.65 + dissolveNoise(vPos * 19.0) * 0.35;
@@ -464,6 +466,31 @@ void main() {
     vec3 c = uColor * uIntensity * (core * 1.6 + halo * 0.6);
     c = vec3(1.0) - exp(-c * 1.4 * uExposure);
     fragColor = vec4(pow(c, vec3(1.0 / 2.2)), 1.0);
+}
+)";
+
+// Screen vignette over the 3D viewport: a full-viewport quad, alpha-blended black towards the
+// edges, plus (while a Doom scare pulse runs) green added at the edges.
+constexpr const char* vignetteVertexShader = R"(#version 330 core
+layout(location = 0) in vec3 aPos;   // unit quad in XY, -0.5..0.5
+out vec2 vUV;
+void main() {
+    vUV = aPos.xy * 2.0;             // -1..1 across the viewport
+    gl_Position = vec4(aPos.xy * 2.0, 0.0, 1.0);
+}
+)";
+
+constexpr const char* vignetteFragmentShader = R"(#version 330 core
+in vec2 vUV;
+out vec4 fragColor;
+uniform float uStrength;   // darkening at the corners (0..1)
+uniform float uInner;      // radius where it starts (1 = corner)
+uniform vec3 uPulseColor;  // display colour, already scaled by the pulse (0 = no pulse)
+void main() {
+    float r = length(vUV) / 1.41421356;
+    float edge = smoothstep(uInner, 1.0, r);
+    // Premultiplied: darken by edge * strength, then add the green pulse at the edges.
+    fragColor = vec4(uPulseColor * edge, edge * uStrength);
 }
 )";
 
@@ -1002,6 +1029,7 @@ struct ModelStyle {
     bool additive{false}; // glow effects add light instead of covering what is behind
     glm::vec4 clip{0.0F, 0.0F, 0.0F, 1.0F}; // see uClipPlane; the default never clips
     float dissolve{0.0F};                   // see uDissolve
+    glm::vec4 keepBox{0.0F};                // see uKeepBox; the default keeps everything
     glm::vec3 dissolveEdge{0.0F};           // see uDissolveEdge
 };
 
@@ -1012,7 +1040,7 @@ struct ModelProgram {
     GLint uModel{-1}, uNormalMatrix{-1}, uBaseColorFactor{-1}, uRoughnessFactor{-1};
     GLint uTint{-1}, uEmissive{-1}, uAlphaMode{-1}, uAlphaCutoff{-1};
     GLint uHasBaseColorMap{-1}, uHasNormalMap{-1}, uHasMetalRoughMap{-1}, uClipPlane{-1};
-    GLint uBones{-1}, uDissolve{-1}, uDissolveEdge{-1};
+    GLint uBones{-1}, uDissolve{-1}, uDissolveEdge{-1}, uKeepBox{-1};
 
     void init(const char* vertexShader) {
         program = linkProgram(vertexShader, withLighting(modelFragmentMain).c_str());
@@ -1033,6 +1061,7 @@ struct ModelProgram {
         uBones = loc("uBones[0]");
         uDissolve = loc("uDissolve");
         uDissolveEdge = loc("uDissolveEdge");
+        uKeepBox = loc("uKeepBox");
         glUseProgram(program);
         glUniform1i(loc("uBaseColorMap"), 0);
         glUniform1i(loc("uNormalMap"), 1);
@@ -1090,6 +1119,7 @@ struct ModelRenderer {
         glUniform1f(active->uEmissive, 0.0F);
         glUniform4f(active->uClipPlane, 0.0F, 0.0F, 0.0F, 1.0F);
         glUniform1f(active->uDissolve, 0.0F);
+        glUniform4f(active->uKeepBox, 0.0F, 0.0F, 0.0F, 0.0F);
         glUniform3f(active->uDissolveEdge, 0.0F, 0.0F, 0.0F);
         glUniform4fv(active->uBaseColorFactor, 1, glm::value_ptr(stone.baseColorFactor));
         glUniform1f(active->uRoughnessFactor, stone.roughnessFactor);
@@ -1154,6 +1184,7 @@ struct ModelRenderer {
         glUniform1f(active->uEmissive, style.emissive);
         glUniform4fv(active->uClipPlane, 1, glm::value_ptr(style.clip));
         glUniform1f(active->uDissolve, style.dissolve);
+        glUniform4fv(active->uKeepBox, 1, glm::value_ptr(style.keepBox));
         glUniform3fv(active->uDissolveEdge, 1, glm::value_ptr(style.dissolveEdge));
         if (pass == ModelPass::Blend) {
             glBlendFunc(GL_SRC_ALPHA, style.additive ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
@@ -1260,10 +1291,10 @@ void applyLibraryLighting(FrameData& frame, bool orthographic) {
     frame.ambient = l.ambient;
     frame.sunDir = glm::normalize(l.moon.towardsLight);
     frame.sunColor = l.moon.enabled ? sanctum::displayToLinear(l.moon.color) * l.moon.intensity : glm::vec3(0.0F);
-    frame.sunWindowCount = 1; // one high window: the plane y = windowHeight, axes x and z
-    frame.sunWindowPlane = {0.0F, 1.0F, 0.0F, l.moon.windowHeight};
-    frame.sunWindowU = {1.0F, 0.0F, 0.0F};
-    frame.sunWindowV = {0.0F, 0.0F, 1.0F};
+    frame.sunWindowCount = 1; // the medieval window: the wall plane x = windowPlaneX, axes z and y
+    frame.sunWindowPlane = {1.0F, 0.0F, 0.0F, l.moon.windowPlaneX};
+    frame.sunWindowU = {0.0F, 0.0F, 1.0F};
+    frame.sunWindowV = {0.0F, 1.0F, 0.0F};
     frame.sunWindows[0] = {l.moon.windowCenter, l.moon.windowHalfSize};
     frame.sunWindowSoft = l.moon.edgeSoftness;
     frame.spotOn = l.spot.enabled;
@@ -1340,7 +1371,7 @@ void drawLibrary(const sanctum::RoomCutaway& cut) {
 // ---------------------------------------------------------------------------
 
 struct RelicRoomShell {
-    sanctum::RoomMesh stone; // walls, niches, window frames, mullions, arches, pedestal, block
+    sanctum::RoomMesh stone; // walls, niches, window frames, mullions, arches, spellbook block
     sanctum::RoomMesh sky;   // night-sky quads behind the windows
 
     // Built once at startup from the room layout.
@@ -1388,9 +1419,7 @@ struct RelicRoomShell {
         b.addBox({0.0F, H + 0.15F, 0.0F}, {room.maxX + T, 0.15F, room.maxZ + T});
 
         b.setPart(ShellPart::Always);
-        // Central pedestal (radius-1.0 blocked circle) and the spellbook's lectern-height block.
-        b.addBox({0.0F, 0.5F, 0.0F}, {0.72F, 0.5F, 0.72F});
-        b.addBox({0.0F, 1.03F, 0.0F}, {0.78F, 0.04F, 0.78F});
+        // The spellbook's lectern-height block. (The central altar is the stone column model.)
         b.addBox({-6.0F, 0.525F, 9.0F}, {0.35F, 0.525F, 0.3F}, glm::radians(-33.7F));
         // Pictures 2-4 are framed by stone arches around their openings (picture 1 by the
         // downloaded pillar model).
@@ -1413,10 +1442,11 @@ RelicRoomShell relicShell;
 // gLibraryLighting; read every frame.
 sanctum::RelicRoomLighting gRelicRoomLighting = sanctum::makeRelicRoomLighting();
 
-constexpr std::size_t relicPointLightCount = std::tuple_size_v<decltype(gRelicRoomLighting.candles)>;
+// The four candles, then the altar's uplight.
+constexpr std::size_t relicPointLightCount = std::tuple_size_v<decltype(gRelicRoomLighting.candles)> + 1;
 static_assert(relicPointLightCount <= 8, "the lighting shader holds at most MAX_LIGHTS = 8 point lights");
 
-// The four candles, evaluated every frame (flicker uses gTime).
+// The four candles and the uplight, evaluated every frame (flicker uses gTime).
 const std::array<PointLight, relicPointLightCount>& relicRoomLights() {
     static std::array<PointLight, relicPointLightCount> lights{};
     const sanctum::RelicRoomLighting& l = gRelicRoomLighting;
@@ -1424,10 +1454,13 @@ const std::array<PointLight, relicPointLightCount>& relicRoomLights() {
         const sanctum::CandleLight& c = l.candles[i];
         lights[i] = {c.position, sanctum::displayToLinear(c.color) * c.intensity * candleFlicker(c), c.attenuation.asVec3()};
     }
+    const sanctum::LampLight& u = l.uplight;
+    lights[l.candles.size()] = {u.position, u.enabled ? sanctum::displayToLinear(u.color) * u.intensity : glm::vec3(0.0F),
+                                u.attenuation.asVec3()};
     return lights;
 }
 
-// Moonlight through the east clerestory windows, the pedestal spotlight and the fog.
+// Moonlight through the east clerestory windows, the altar spotlight and the fog.
 void applyRelicRoomLighting(FrameData& frame, bool orthographic) {
     const sanctum::RelicRoomLighting& l = gRelicRoomLighting;
     const sanctum::RelicMoonLight& m = l.moon;
@@ -1454,14 +1487,14 @@ void applyRelicRoomLighting(FrameData& frame, bool orthographic) {
     frame.fogDensity = orthographic ? 0.0F : l.fogDensity;
 }
 
-// Candle props: one in the west niche, three on iron stands (column, Location 4 frame,
+// Candle props: one in the west niche, three on iron stands (altar, Location 4 frame,
 // spellbook).
 void drawRelicRoomCandles() {
     namespace props = sanctum::relic_props;
     const sanctum::RelicRoomLighting& l = gRelicRoomLighting;
     const Material iron{srgb(40, 36, 34), 0.35F};
     drawCandle(props::nicheCandleBase(), props::candleHeight, l.candles[0]);
-    const std::array<glm::vec3, 3> stands{props::columnStandBase(), props::pictureStandBase(), props::spellbookStandBase()};
+    const std::array<glm::vec3, 3> stands{props::altarStandBase(), props::pictureStandBase(), props::spellbookStandBase()};
     for (std::size_t i = 0; i < stands.size(); ++i) {
         const glm::vec3 base = stands[i];
         const float h = props::standHeight;
@@ -1470,6 +1503,41 @@ void drawRelicRoomCandles() {
         renderer.box(base + glm::vec3(0.0F, h - 0.015F, 0.0F), {0.07F, 0.015F, 0.07F}, iron); // drip tray
         drawCandle(base + glm::vec3(0.0F, h, 0.0F), props::candleHeight, l.candles[i + 1]);
     }
+}
+
+// Wooden coffer around the carved ceiling: four skirt boards from the stone ceiling down to
+// relicCeilingFrameBottom just outside the drawn square, and a moulding along their foot that
+// overlaps the square's cut edge. Hidden with the ceiling in the Top view.
+void drawRelicCeilingFrame(const sanctum::RoomCutaway& cut) {
+    if (cut.hideCeiling) return;
+    const sanctum::SceneLayout& room = NavigationController::layoutFor(SceneId::RelicRoom);
+    const sanctum::Vec3 c = sanctum::relicCeilingCenter();
+    const float h = sanctum::relicCeilingHalfSize;
+    const float bottom = sanctum::relicCeilingFrameBottom;
+    const float top = room.height;
+    const Material wood{srgb(74, 48, 30), 0.65F};
+    const Material moulding{srgb(92, 62, 38), 0.55F};
+    constexpr float board = 0.12F; // skirt thickness
+    const float skirtHalfY = (top - bottom) * 0.5F;
+    const float skirtY = bottom + skirtHalfY;
+    const float out = h + board * 0.5F;
+    const float span = h + board;
+    // The Front / Side views look in through the cut-away +Z / +X wall: the skirt on that
+    // side is cut away too, so the carving stays in view.
+    renderer.box({c.x, skirtY, c.z - out}, {span, skirtHalfY, board * 0.5F}, wood);
+    if (!cut.hideFrontWall) renderer.box({c.x, skirtY, c.z + out}, {span, skirtHalfY, board * 0.5F}, wood);
+    renderer.box({c.x - out, skirtY, c.z}, {board * 0.5F, skirtHalfY, span}, wood);
+    if (!cut.hideRightWall) renderer.box({c.x + out, skirtY, c.z}, {board * 0.5F, skirtHalfY, span}, wood);
+    // Moulding: 0.45 m wide (0.33 m inside the square), 0.22 m tall, at the skirt's foot.
+    constexpr float mw = 0.45F;
+    constexpr float mh = 0.11F;
+    const float mo = h + board - mw * 0.5F;
+    const float my = bottom + mh;
+    const float ms = h + board;
+    renderer.box({c.x, my, c.z - mo}, {ms, mh, mw * 0.5F}, moulding);
+    renderer.box({c.x, my, c.z + mo}, {ms, mh, mw * 0.5F}, moulding);
+    renderer.box({c.x - mo, my, c.z}, {mw * 0.5F, mh, ms}, moulding);
+    renderer.box({c.x + mo, my, c.z}, {mw * 0.5F, mh, ms}, moulding);
 }
 
 // Model matrix for a table entry (spinning entries turn with gTime).
@@ -1551,7 +1619,15 @@ void drawRoomModels(bool library, const sanctum::SceneLayout& layout, const sanc
     for (std::size_t i = 0; i < slots.size(); ++i) {
         const sanctum::Model& model = models.relicModels[i];
         if (!slots[i].placed || !model.loaded) continue;
+        // The carved ceiling would cover the room in the Top view, which cuts the ceiling away.
+        if (slots[i].ceilingFeature && cut.hideCeiling) continue;
         ModelStyle style;
+        if (slots[i].ceilingFeature) {
+            // Only its clean carved square: the scan's ragged edges are discarded (the wooden
+            // coffer frame, drawRelicCeilingFrame(), covers the cut).
+            const sanctum::Vec3 c = sanctum::relicCeilingCenter();
+            style.keepBox = {c.x, c.z, sanctum::relicCeilingHalfSize, sanctum::relicCeilingHalfSize};
+        }
         if (slots[i].glow > 0.0F) {
             style = {glm::vec3(1.0F), slots[i].glow * gRelicRoomLighting.modelGlow, true};
         }
@@ -1786,8 +1862,7 @@ PictureRenderer pictures;
 
 // All timings, distances and colours are in gDoom.config() (DoomStalkerConfig).
 sanctum::DoomStalker gDoom;
-// Seconds left of the green scare pulse. The demo has no screen vignette yet: a vignette
-// renderer can read this (and DoomStalkerConfig::vignetteColor / vignetteSeconds).
+// Seconds left of the green scare pulse on the screen vignette (Vignette::draw()).
 float gDoomVignettePulse = 0.0F;
 
 // Hook for the sound teammate: the scare sting when Doom is first seen in an appearance.
@@ -2055,6 +2130,48 @@ struct DoomGlow {
 };
 
 DoomGlow doomGlow;
+
+// The screen vignette (DoomStalkerConfig::vignetteStrength, always on) and the green scare pulse.
+struct Vignette {
+    GLuint program{};
+    GLint uStrength{-1}, uInner{-1}, uPulseColor{-1};
+
+    void init() {
+        program = linkProgram(vignetteVertexShader, vignetteFragmentShader);
+        uStrength = glGetUniformLocation(program, "uStrength");
+        uInner = glGetUniformLocation(program, "uInner");
+        uPulseColor = glGetUniformLocation(program, "uPulseColor");
+    }
+
+    void draw(const Mesh& quad) const {
+        const sanctum::DoomStalkerConfig& c = gDoom.config();
+        // Pulse envelope: rises over the first third of vignetteSeconds, then fades out.
+        float pulse = 0.0F;
+        if (gDoomVignettePulse > 0.0F && c.vignetteSeconds > 0.0F) {
+            const float t = 1.0F - gDoomVignettePulse / c.vignetteSeconds; // 0 .. 1
+            pulse = t < 0.33F ? t / 0.33F : (1.0F - t) / 0.67F;
+        }
+        if (c.vignetteStrength <= 0.0F && pulse <= 0.0F) return;
+        const glm::vec3 green = glm::vec3(c.vignetteColor[0], c.vignetteColor[1], c.vignetteColor[2]) *
+                                (c.vignettePulseStrength * pulse);
+        glUseProgram(program);
+        glUniform1f(uStrength, std::clamp(c.vignetteStrength, 0.0F, 1.0F));
+        glUniform1f(uInner, c.vignetteInner);
+        glUniform3fv(uPulseColor, 1, glm::value_ptr(green));
+        glDisable(GL_DEPTH_TEST);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); // premultiplied: dst * (1 - a) + green
+        glDisable(GL_CULL_FACE);
+        glBindVertexArray(quad.vao);
+        glDrawElements(GL_TRIANGLES, quad.indexCount, GL_UNSIGNED_INT, nullptr);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDisable(GL_BLEND);
+        glEnable(GL_CULL_FACE);
+        glEnable(GL_DEPTH_TEST);
+    }
+};
+
+Vignette vignette;
 
 // ---------------------------------------------------------------------------
 // E interaction
@@ -2428,7 +2545,8 @@ void renderFrame(GLFWwindow* window) {
     } else {
         // Horror lighting (RelicRoomLighting.hpp): near-black ambient and fog, moonlight in
         // strips through the east clerestory windows, four flickering candles, a narrow
-        // spotlight on the pedestal; the location pictures glow faintly.
+        // spotlight on the altar, a faint uplight on the carved ceiling; the location pictures
+        // glow faintly.
         FrameData frame = makeFrame(camera, aspect, relicRoomLights(), glm::vec3(0.0F), glm::vec3(0.0F));
         applyRelicRoomLighting(frame, camera.orthographic);
         floorRenderer.draw(1, frame);
@@ -2437,6 +2555,7 @@ void renderFrame(GLFWwindow* window) {
         // Floor slab under the textured floor, for thickness in the edge-on views.
         renderer.box({0.0F, -0.06F, 0.0F}, {layout.maxX, 0.05F, layout.maxZ}, {srgb(53, 43, 61), 0.9F});
         drawRelicRoomCandles();
+        drawRelicCeilingFrame(cut);
         if (showPlayer) drawPlayer(frame);
 
         models.begin(frame);
@@ -2452,6 +2571,9 @@ void renderFrame(GLFWwindow* window) {
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
     }
+
+    // Vignette over the 3D viewport (still the active viewport), under the HUD.
+    vignette.draw(effects.quad);
 
     // 2D HUD over the whole window.
     glDisable(GL_SCISSOR_TEST);
@@ -2712,6 +2834,7 @@ int main(int argc, char* argv[]) {
     relicShell.build();                 // Relic Room walls, niches, windows, arches
     effects.init();                     // night-sky and entrance-mist shaders
     doomGlow.init();                    // Doom's halo glow shader
+    vignette.init();                    // screen vignette (and Doom's green scare pulse)
     initDoom();                         // Doom's raised-arm pose, events, spawn list
     pictures.init();                    // location pictures (or "location N" placeholders)
     hud.init();

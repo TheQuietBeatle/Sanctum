@@ -360,12 +360,8 @@ void relicRoomLayoutMatchesSpec() {
            "Relic Room spawn should be (0, 0, 13) facing -Z");
     expect(!room.blockedCircles.empty() && close(room.blockedCircles[0].center.x, 0.0F) &&
                close(room.blockedCircles[0].center.z, 0.0F) && close(room.blockedCircles[0].radius, 1.0F),
-           "the first blocked circle should be the pedestal: radius 1.0 at (0, 0)");
-    expect(room.blockedCircles.size() == 11, "pedestal, nine rotunda columns and the stone column should be blocked");
-    const sanctum::BlockedCircle& column = room.blockedCircles.back();
-    expect(close(column.center.x, sanctum::relicColumnPosition().x) &&
-               close(column.center.z, sanctum::relicColumnPosition().z) && close(column.radius, 1.2F),
-           "the stone column should be blocked with r 1.2 at its table position (4.5, 11)");
+           "the first blocked circle should be the altar: radius 1.0 at (0, 0)");
+    expect(room.blockedCircles.size() == 10, "the altar and the nine rotunda columns should be blocked");
 
     // No column may block the view spot in front of a picture, the spellbook or the spawn point.
     auto blocked = [&](float x, float z) {
@@ -548,7 +544,7 @@ void modelTablesHaveNoRepeats() {
     }
     expect(modelFrames == 1, "picture 1 uses the pillar model; pictures 2-4 use code-built arches");
 
-    // The four models added with the stalker: each used once, in one scene only.
+    // The models added with the stalker: each used once, in one scene only.
     auto count = [](const std::vector<sanctum::ModelSlot>& slots, const std::string& path) {
         int n = 0;
         for (const sanctum::ModelSlot& slot : slots) n += slot.path == path ? 1 : 0;
@@ -556,26 +552,51 @@ void modelTablesHaveNoRepeats() {
     };
     const auto& library = sanctum::libraryModels();
     const auto& relic = sanctum::relicRoomModels();
+    const std::string dome = "models/wooden_dome_from_longfusi/scene_simplified.gltf";
+    const std::string altar = "models/stone_column/scene_altar.gltf";
+    const std::string window = "models/stylized_medieval_window/scene.gltf";
     expect(count(library, "models/torch/scene.gltf") == 1 && count(relic, "models/torch/scene.gltf") == 0,
            "the torch should be used once, in the Library");
-    expect(count(library, "models/wooden_dome_from_longfusi/scene_simplified.gltf") == 1 &&
-               count(relic, "models/wooden_dome_from_longfusi/scene_simplified.gltf") == 0 &&
-               count(library, "models/wooden_dome_from_longfusi/scene.gltf") == 0,
-           "the dome canopy (simplified mesh) should be used once, in the Library");
-    expect(count(relic, "models/stone_column/scene.gltf") == 1 && count(library, "models/stone_column/scene.gltf") == 0,
-           "the stone column should be used once, in the Relic Room");
+    expect(count(relic, dome) == 1 && count(library, dome) == 0 &&
+               count(library, "models/wooden_dome_from_longfusi/scene.gltf") == 0 &&
+               count(relic, "models/wooden_dome_from_longfusi/scene.gltf") == 0,
+           "the carved ceiling (simplified dome) should be used once, in the Relic Room");
+    expect(count(relic, altar) == 1 && count(library, altar) == 0 &&
+               count(relic, "models/stone_column/scene.gltf") == 0 && count(library, "models/stone_column/scene.gltf") == 0,
+           "the altar (cut stone column) should be used once, in the Relic Room");
     expect(count(library, sanctum::doomModelPath) == 0 && count(relic, sanctum::doomModelPath) == 0 &&
                sanctum::playerModelPath != std::string(sanctum::doomModelPath),
            "Doom is drawn by the stalker (Library only), not from a model table");
-    // The canopy's underside sits 3.2 m up, above the table; the torch flame is above its base.
+    int placedLibrary = 0;
     for (const sanctum::ModelSlot& slot : library) {
-        if (slot.path == "models/wooden_dome_from_longfusi/scene_simplified.gltf") {
-            expect(slot.mode == sanctum::SizeMode::Width && close(slot.size, 5.0F) &&
-                       close(slot.position.z, sanctum::libraryDeskZ()) && close(slot.position.x, 0.0F) &&
-                       close(slot.position.y - 0.5F * 5.0F * 4.551F / 19.151F, 3.2F),
-                   "the canopy should be 5 m wide, centred over the table, its underside at 3.2 m");
+        placedLibrary += slot.placed ? 1 : 0;
+        if (slot.path == window) {
+            expect(slot.placed && close(slot.position.z, sanctum::libraryWindowZ) &&
+                       slot.position.x < sanctum::libraryWindowWallX && slot.position.x > sanctum::libraryWindowWallX - 0.5F,
+                   "the medieval window should be placed on the east wall");
         }
     }
+    expect(placedLibrary == 5, "the Library table should place 5 models (Doom makes 6)");
+    int placedRelic = 0;
+    for (const sanctum::ModelSlot& slot : relic) {
+        placedRelic += slot.placed ? 1 : 0;
+        if (slot.path == altar) {
+            expect(close(slot.position.x, 0.0F) && close(slot.position.z, 0.0F) && close(slot.position.y, 0.0F) &&
+                       slot.size >= 1.0F && slot.size <= 1.15F,
+                   "the altar should stand on the floor at the room centre, about 1.0-1.1 m tall");
+        }
+        if (slot.path == dome) {
+            const sanctum::SceneLayout& room = sanctum::NavigationController::layoutFor(sanctum::SceneId::RelicRoom);
+            const float s = slot.size / 19.151F;  // Width mode: the widest side, 19.151 model units
+            const float top = slot.position.y + s * (1.998F + 0.2775F);
+            expect(slot.ceilingFeature && top < room.height && top > room.height - 0.2F,
+                   "the carved ceiling should sit just under the 9 m ceiling");
+            expect(std::hypot(slot.position.x, slot.position.z) < 0.2F, "the carved ceiling should be centred over the altar");
+            expect(sanctum::relicCeilingFrameBottom > 6.0F && sanctum::relicCeilingHalfSize + 0.12F < room.maxX,
+                   "the ceiling frame should stay above the rotunda (6 m) and inside the walls");
+        }
+    }
+    expect(placedRelic == 6, "the Relic Room should place 6 models");
     expect(sanctum::libraryTorchFlame().y > sanctum::libraryTorchBase().y + 0.5F &&
                std::abs(sanctum::libraryTorchFlame().y - 2.1F) < 0.2F,
            "the torch flame should be about 2 m up");

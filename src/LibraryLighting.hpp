@@ -47,17 +47,21 @@ struct CandleLight {
     }
 };
 
-// Moonlight: a directional light masked to one beam, as if it came through a single high
-// window. A point is lit when, followed back towards the moon, it passes through the window
-// rectangle (centre x/z and half sizes on the horizontal plane y = windowHeight).
+// Moonlight: a directional light masked to one beam through the medieval window on the east
+// wall (gallery level). A point is lit when, followed back towards the moon, it passes through
+// the window's opening: a rectangle in the wall plane x = windowPlaneX (centre z/y, half sizes
+// z/y). The moon is 45 degrees up in the east, so the beam clears the gallery's edge and lands
+// as a slanted strip on the nave floor east of the reading table.
 struct MoonLight {
     glm::vec3 color{0.45F, 0.55F, 0.9F};
     float intensity{0.25F};
-    glm::vec3 towardsLight{0.45F, 1.0F, 0.12F}; // normalised when used; steep, from high in the east
-    float windowHeight{14.0F};
-    glm::vec2 windowCenter{0.0F, 0.0F};        // set by makeLibraryLighting() from beamFloorCenter
-    glm::vec2 windowHalfSize{5.0F, 0.75F};
-    float edgeSoftness{0.25F};                 // metres of soft edge around the beam
+    glm::vec3 towardsLight{0.9F, 0.9F, 0.12F}; // normalised when used; 45 degrees up, from the east
+    float windowPlaneX{libraryWindowWallX};
+    // Centre (z, y) of the glazed opening and its half size (z, y): the window model
+    // (libraryWindowBase(), 3.6 m x 1.46 m) less its frame.
+    glm::vec2 windowCenter{libraryWindowZ, libraryWindowSill + 0.5F * libraryWindowHeight};
+    glm::vec2 windowHalfSize{0.55F, 1.55F};
+    float edgeSoftness{0.15F};                 // metres of soft edge around the beam
     bool enabled{true};
 };
 
@@ -142,12 +146,6 @@ inline LibraryLighting makeLibraryLighting() {
     namespace p = library_props;
     LibraryLighting l;
 
-    // Moon beam: lands on the floor as a strip across the nave south of the desk.
-    const glm::vec3 beamFloorCenter{-2.0F, 0.0F, 4.0F};
-    const glm::vec3 L = glm::normalize(l.moon.towardsLight);
-    const float t = l.moon.windowHeight / L.y;
-    l.moon.windowCenter = {beamFloorCenter.x + L.x * t, beamFloorCenter.z + L.z * t};
-
     // Candles: reading table (y = table top + 0.35), candelabra, entrance sconce, wall torch.
     l.candles[0].position = p::deskCandle();
     l.candles[0].intensity = 2.6F;
@@ -162,9 +160,9 @@ inline LibraryLighting makeLibraryLighting() {
     l.candles[3].intensity = 2.6F;
     l.candles[3].seed = 5.7F;
 
-    // Spotlight hung just under the canopy (underside 3.2 m), down onto the magic book set.
+    // Spotlight from high above, down onto the magic book set on the reading table.
     l.spot.target = p::bookSetCenter();
-    l.spot.position = {l.spot.target.x + 0.2F, libraryCanopyUnderside - 0.1F, l.spot.target.z + 0.4F};
+    l.spot.position = l.spot.target + glm::vec3(0.4F, 4.6F, 0.9F);
 
     // Green light just inside the entrance, at head height, slightly into the room.
     l.entranceLight.position = {p::eastWallX() - 0.4F, 2.2F, p::doorCenterZ()};
