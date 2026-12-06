@@ -1,0 +1,147 @@
+#include "sanctum/SceneModels.hpp"
+
+#include <cmath>
+#include <utility>
+
+namespace sanctum {
+namespace {
+
+// Picture frames stand 1.2 m in from the long walls (inner faces at x = +-12).
+constexpr float frameX = 10.8F;
+
+} // namespace
+
+const std::vector<ModelSlot>& relicRoomModels() {
+    // name, path, position, yaw (deg), size (m), mode, glow, spin (deg/s)
+    static const std::vector<ModelSlot> slots{
+        // Frame of Location 1 (see relicRoomPictures()).
+        {"Picture frame W-north", "models/medevial_pillar/scene.gltf",
+         {-frameX, 0.0F, -7.0F}, 0.0F, 5.0F, SizeMode::Height},
+        // Glow 1.0 is scaled by RelicRoomLighting::modelGlow (dim in the dark room).
+        {"Spell circle", "models/magic_ring_-_green/scene.gltf",
+         {0.0F, 0.03F, 0.0F}, 0.0F, 6.0F, SizeMode::Width, 1.0F, 8.6F},
+        {"Gothic rotunda", "models/gothic_structures_-_round_version/scene.gltf",
+         {0.0F, 0.0F, 0.0F}, 20.0F, 6.0F, SizeMode::Height},
+        // Hovers over its stone block, its pages turned towards the room centre.
+        {"Flying spellbook", "models/flying_magic_book/scene.gltf",
+         {-6.0F, 1.05F, 9.0F}, -33.7F, 0.7F, SizeMode::Height},
+        // One standalone feature column east of the entrance path, 3 m tall (1.53 m square
+        // base); blocked circle r 1.2 in the Relic Room layout; a candle stand lights it.
+        {"Stone column", "models/stone_column/scene.gltf",
+         relicColumnPosition(), 0.0F, 3.0F, SizeMode::Height},
+    };
+    return slots;
+}
+
+const std::vector<ModelSlot>& libraryModels() {
+    // name, path, position, yaw (deg), size (m), mode, glow, spin (deg/s), placed, room shell
+    static const std::vector<ModelSlot> slots{
+        // The whole room: 3.0 model units tall, scaled by libraryHallScale and stretched
+        // along Z by libraryHallStretchZ, bounding box
+        // centred on the origin, lowered so the nave floor (0.0075 units up) is at y = 0.
+        // NavigationController's Library layout was measured from it.
+        {"Library hall", "models/library/scene.gltf",
+         {0.0F, -0.0075F * libraryHallScale, 0.0F}, 0.0F, 3.0F * libraryHallScale, SizeMode::Height, 0.0F, 0.0F,
+         true, true, libraryHallStretchZ},
+        // Reserved for the Library; not placed. Its old spot (the code-built back wall at
+        // z = -15.9) is outside the hall, which has its own windows.
+        {"Medieval window", "models/stylized_medieval_window/scene.gltf",
+         {}, 0.0F, 5.5F, SizeMode::Height, 0.0F, 0.0F, false},
+        // Reading table on the rug in the nave (blocked box in the Library layout).
+        {"Wooden table", "models/wooden_table/scene.gltf",
+         {0.0F, 0.0F, libraryDeskZ()}, 0.0F, libraryTableHeight, SizeMode::Height},
+        // On the tabletop: its base (bounding-box min y) at the table's top.
+        {"Magic book set", "models/magic_book_set/scene.gltf",
+         libraryBookSetPosition(), libraryBookSetYawDegrees, libraryBookSetHeight, SizeMode::Height},
+        // Wall torch on the west middle pier's east face, in place of the old code-built
+        // sconce: 0.80 m including its flame cards (the torch itself 0.6 m), its wall plate
+        // (the model's -Z side) against the pier, so yaw +90 points it into the nave. Its
+        // flickering candle light (LibraryLighting candles[3]) sits on the flame.
+        {"Wall torch", "models/torch/scene.gltf",
+         libraryTorchBase(), 90.0F, libraryTorchHeight, SizeMode::Height},
+        // Carved wooden caisson ceiling (a photogrammetry scan, simplified by gltfpack from
+        // 664k to 126k triangles: scene_simplified.gltf; the original is kept) hung as a 5 m
+        // canopy over the reading table: centred on the table, its underside 3.2 m up.
+        {"Wooden dome canopy", "models/wooden_dome_from_longfusi/scene_simplified.gltf",
+         libraryCanopyCenter(), 0.0F, libraryCanopyWidth, SizeMode::Width, 0.0F, 0.0F, true, false, 1.0F, true},
+    };
+    return slots;
+}
+
+Vec3 relicColumnPosition() { return {4.5F, 0.0F, 11.0F}; }
+
+Vec3 libraryTorchBase() {
+    // Measured: the plate (model z = 0) is 0.264 model units behind the bounding box centre,
+    // i.e. 0.148 m at this size, and the pier's east face is at x = -6.344 (model -1.220).
+    // The bounding box bottom (the plate's lower end) at 1.5 m puts the torch cup at about 2.0 m.
+    constexpr float pierFaceX = (-1.287F + 0.067F) * libraryHallScale;
+    return {pierFaceX + 0.148F, 1.5F, -0.656F * libraryHallScaleZ};
+}
+
+Vec3 libraryTorchFlame() {
+    // The model point (0, 0.80, 0.45) above the cup: 0.626 m over the box bottom, 0.107 m out
+    // from the box centre.
+    const Vec3 b = libraryTorchBase();
+    return {b.x + 0.107F, b.y + 0.626F, b.z};
+}
+
+Vec3 libraryCanopyCenter() {
+    // Width mode centres the bounding box: the canopy (19.15 x 4.55 x 19.0 model units, so
+    // 1.19 m deep at 5 m wide) centre is half its depth above the 3.2 m underside.
+    return {0.0F, libraryCanopyUnderside + 0.5F * libraryCanopyWidth * 4.551F / 19.151F, libraryDeskZ()};
+}
+
+Vec3 libraryBookSetCenter() {
+    // Towards -X so the table candle has room at the +X end; the turned set is 0.925 x 0.722 m
+    // on a 1.81 x 0.86 m top, leaving 0.29 m (-X), 0.60 m (+X) and 0.07 m (each Z side).
+    return {-0.15F, libraryTableHeight, libraryDeskZ()};
+}
+
+Vec3 libraryBookSetPosition() {
+    const Vec3 c = libraryBookSetCenter();
+    return {c.x + 0.0251F, c.y, c.z + 0.0218F};
+}
+
+Interactable makeMagicBookSetInteractable(std::function<void()> onInteract) {
+    const Vec3 c = libraryBookSetCenter();
+    return {"Magic book set", {c.x, c.y + 0.12F, c.z}, 2.5F, 40.0F, std::move(onInteract)};
+}
+
+Interactable makeSpellbookInteractable(std::function<void()> onInteract) {
+    return {"Spellbook", {-6.0F, 1.3F, 9.0F}, 2.5F, 40.0F, std::move(onInteract)};
+}
+
+std::string locationImagePath(int number) {
+    return "textures/locations/location" + std::to_string(number) + ".jpg";
+}
+
+const std::vector<LocationPicture>& relicRoomPictures() {
+    // name, frame model, opening centre, normal (into the room), width, height, round top, image.
+    // Picture 1 is framed by the downloaded pillar gateway; 2-4 by stone arches built in code,
+    // whose openings run from the floor to the top of the semicircle.
+    static const std::vector<LocationPicture> pictures{
+        {"Location 1", "models/medevial_pillar/scene.gltf",
+         {-frameX, 1.8F, -7.0F}, {1.0F, 0.0F, 0.0F}, 1.6F, 3.6F, false, locationImagePath(1)},
+        {"Location 2", "", {frameX, 1.975F, -7.0F}, {-1.0F, 0.0F, 0.0F}, 2.2F, 3.95F, true, locationImagePath(2)},
+        {"Location 3", "", {-frameX, 1.875F, 5.0F}, {1.0F, 0.0F, 0.0F}, 2.0F, 3.75F, true, locationImagePath(3)},
+        {"Location 4", "", {frameX, 1.675F, 5.0F}, {-1.0F, 0.0F, 0.0F}, 1.8F, 3.35F, true, locationImagePath(4)},
+    };
+    return pictures;
+}
+
+PictureFit fitPicture(float imageWidth, float imageHeight, float openingWidth, float openingHeight) {
+    const bool valid = std::isfinite(imageWidth) && std::isfinite(imageHeight) && std::isfinite(openingWidth) &&
+                       std::isfinite(openingHeight) && imageWidth > 0.0F && imageHeight > 0.0F &&
+                       openingWidth > 0.0F && openingHeight > 0.0F;
+    if (!valid) {
+        return {};
+    }
+    const float imageAspect = imageWidth / imageHeight;
+    const float openingAspect = openingWidth / openingHeight;
+    if (imageAspect >= openingAspect) {
+        return {1.0F, openingAspect / imageAspect}; // wider than the opening: bars above and below
+    }
+    return {imageAspect / openingAspect, 1.0F};     // taller: bars left and right
+}
+
+} // namespace sanctum

@@ -11,6 +11,8 @@ namespace sanctum {
 // whose UVs already use a top-left origin.
 // maxSize > 0 halves the image (2x2 box filter) until both sides are <= maxSize, which
 // keeps large 4K model textures from using hundreds of MB of GPU memory.
-GLuint loadTexture(const char* path, bool srgb, bool flipVertically = true, int maxSize = 0);
+// outWidth / outHeight, when given, receive the image's original size in pixels.
+GLuint loadTexture(const char* path, bool srgb, bool flipVertically = true, int maxSize = 0,
+                   int* outWidth = nullptr, int* outHeight = nullptr);
 
 } // namespace sanctum

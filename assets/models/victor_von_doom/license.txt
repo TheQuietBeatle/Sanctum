@@ -1,0 +1,11 @@
+Model Information:
+* title:	Victor von Doom
+* source:	https://sketchfab.com/3d-models/victor-von-doom-ad36ba22e3744acdaf4d724b58408a6a
+* author:	Little Cammie (https://sketchfab.com/Ca271m)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Victor von Doom" (https://sketchfab.com/3d-models/victor-von-doom-ad36ba22e3744acdaf4d724b58408a6a) by Little Cammie (https://sketchfab.com/Ca271m) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

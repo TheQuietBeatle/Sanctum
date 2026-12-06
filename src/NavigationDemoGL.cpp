@@ -12,12 +12,14 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "sanctum/NavigationController.hpp"
-#include "sanctum/Portal.hpp"
-#include "sanctum/PortalScene.hpp"
+#include "sanctum/DoomStalker.hpp"
+#include "sanctum/Interactable.hpp"
+#include "sanctum/SceneModels.hpp"
 #include "sanctum/ViewOverlay.hpp"
 #include "Animator.hpp"
 #include "LibraryLighting.hpp"
 #include "Model.hpp"
+#include "RelicRoomLighting.hpp"
 #include "RoomBuilder.hpp"
 #include "Texture.hpp"
 
@@ -28,6 +30,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -92,21 +95,25 @@ Color hudColor(int r, int g, int b, float a = 1.0F) {
 // Shaders
 // ---------------------------------------------------------------------------
 
-// Lighting shared by the scene, floor and model fragment shaders: ambient + one directional
-// "moonlight" (optionally masked to a single window beam) + up to eight point lights with
-// their own attenuation + one optional spotlight, Blinn-Phong with roughness-controlled
+// Lighting shared by the scene, floor, model and picture fragment shaders: ambient + one
+// directional "moonlight" (optionally masked to window openings) + up to eight point lights
+// with their own attenuation + one optional spotlight, Blinn-Phong with roughness-controlled
 // highlights, exponential distance fog and an exposure control. The defaults (no mask, no
-// spot, no fog, exposure 1) give the original look, which the Relic Room still uses.
+// spot, no fog, exposure 1) light everything evenly.
 constexpr const char* lightingGlsl = R"(
 uniform vec3 uCamPos;
 uniform vec3 uSunDir;        // direction pointing towards the light
 uniform vec3 uSunColor;
 uniform vec3 uAmbient;
-// Moon beam mask: a point is lit by the sun only if, followed towards the light up to the
-// plane y = uSunWindowY, it lands inside the rectangle (centre xz, half size xz).
-uniform bool uSunMasked;
-uniform float uSunWindowY;
-uniform vec4 uSunWindow;     // xy = centre (x, z), zw = half size
+// Moonlight mask: a point is lit by the sun only if, followed towards the light up to the
+// window plane, it passes through one of the window rectangles (given in the plane's u/v axes).
+// uSunWindowCount 0 = not masked.
+const int MAX_SUN_WINDOWS = 4;
+uniform int uSunWindowCount;
+uniform vec4 uSunWindowPlane;   // xyz = plane normal, w = offset (points p with dot(xyz, p) = w)
+uniform vec3 uSunWindowU;
+uniform vec3 uSunWindowV;
+uniform vec4 uSunWindows[MAX_SUN_WINDOWS]; // xy = centre (u, v), zw = half size
 uniform float uSunWindowSoft;
 
 const int MAX_LIGHTS = 8;
@@ -138,11 +145,21 @@ vec3 shade(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo, float rough) {
 float attenuate(vec3 k, float d) { return 1.0 / (k.x + k.y * d + k.z * d * d); }
 
 float sunMask(vec3 P) {
-    if (!uSunMasked) return 1.0;
+    if (uSunWindowCount <= 0) return 1.0;
     vec3 L = normalize(uSunDir);
-    vec2 q = P.xz + L.xz * ((uSunWindowY - P.y) / max(L.y, 0.05));
-    vec2 outside = abs(q - uSunWindow.xy) - uSunWindow.zw;
-    return 1.0 - smoothstep(-uSunWindowSoft, uSunWindowSoft, max(outside.x, outside.y));
+    float towardsPlane = dot(uSunWindowPlane.xyz, L);
+    if (abs(towardsPlane) < 1e-4) return 0.0;
+    float t = (uSunWindowPlane.w - dot(uSunWindowPlane.xyz, P)) / towardsPlane;
+    if (t < 0.0) return 0.0; // the window plane is behind the point, seen from the moon
+    vec3 Q = P + L * t;
+    vec2 q = vec2(dot(Q, uSunWindowU), dot(Q, uSunWindowV));
+    float lit = 0.0;
+    for (int i = 0; i < MAX_SUN_WINDOWS; ++i) {
+        if (i >= uSunWindowCount) break;
+        vec2 outside = abs(q - uSunWindows[i].xy) - uSunWindows[i].zw;
+        lit = max(lit, 1.0 - smoothstep(-uSunWindowSoft, uSunWindowSoft, max(outside.x, outside.y)));
+    }
+    return lit;
 }
 
 vec3 lightSurface(vec3 N, vec3 P, vec3 albedo, float rough) {
@@ -322,8 +339,27 @@ uniform float uEmissive;            // per-placement glow
 uniform int uAlphaMode;             // 0 opaque, 1 mask, 2 blend
 uniform float uAlphaCutoff;
 uniform vec4 uClipPlane;            // discards where dot(xyz, world pos) > w (room cutaways)
+uniform float uDissolve;            // 0 solid .. 1 gone: fragments below a noise threshold vanish
+uniform vec3 uDissolveEdge;         // glow along the dissolving edge (linear colour * strength)
+float dissolveHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float dissolveNoise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(dissolveHash(i), dissolveHash(i + vec3(1, 0, 0)), f.x),
+                   mix(dissolveHash(i + vec3(0, 1, 0)), dissolveHash(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(dissolveHash(i + vec3(0, 0, 1)), dissolveHash(i + vec3(1, 0, 1)), f.x),
+                   mix(dissolveHash(i + vec3(0, 1, 1)), dissolveHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
 void main() {
     if (dot(uClipPlane.xyz, vPos) > uClipPlane.w) discard;
+    float dissolveEdge = 0.0;
+    if (uDissolve > 0.0) {
+        float n = dissolveNoise(vPos * 7.0) * 0.65 + dissolveNoise(vPos * 19.0) * 0.35;
+        float cut = uDissolve * 1.08 - 0.04; // 0 keeps everything, 1 removes everything
+        if (n < cut) discard;
+        dissolveEdge = 1.0 - smoothstep(0.0, 0.06, n - cut);
+    }
     vec4 base = uBaseColorFactor;
     if (uHasBaseColorMap) base *= texture(uBaseColorMap, vUV);
     base.rgb *= uTint;
@@ -343,6 +379,7 @@ void main() {
     rough = clamp(rough, 0.05, 1.0);
 
     vec3 color = applyFog(lightSurface(N, vPos, base.rgb, rough), vPos) + base.rgb * uEmissive;
+    color += uDissolveEdge * dissolveEdge;
     fragColor = vec4(toDisplay(color).rgb, uAlphaMode == 2 ? base.a : 1.0);
 }
 )";
@@ -352,46 +389,81 @@ std::string withLighting(const char* fragmentMain) {
     return std::string("#version 330 core\n") + lightingGlsl + fragmentMain;
 }
 
-// Portal surface: a flat quad whose UVs swirl over time (twisted more towards the centre),
-// faded out radially and drawn with additive blending.
-constexpr const char* portalVertexShader = R"(#version 330 core
-layout(location = 0) in vec3 aPos;   // unit quad in XY, -0.5..0.5
+// Location picture: a flat quad filling a frame's opening (unit quad in XY, -0.5..0.5).
+constexpr const char* pictureVertexShader = R"(#version 330 core
+layout(location = 0) in vec3 aPos;
 uniform mat4 uModel;
 uniform mat4 uView;
 uniform mat4 uProj;
-out vec2 vUV;
+out vec3 vPos;
+out vec2 vUV;   // 0..1 across the opening, v = 0 at the bottom
 void main() {
+    vec4 world = uModel * vec4(aPos, 1.0);
+    vPos = world.xyz;
     vUV = aPos.xy + 0.5;
-    gl_Position = uProj * uView * uModel * vec4(aPos, 1.0);
+    gl_Position = uProj * uView * world;
 }
 )";
 
-constexpr const char* portalFragmentShader = R"(#version 330 core
+// The photo is fitted inside the opening without stretching (uFit = part of the opening it
+// covers; the rest is black), shifted by a tiny slow shimmer, lit like any surface plus a
+// faint glow of its own, and then fogged. Openings with a round top are cut to the arch.
+constexpr const char* pictureFragmentMain = R"(
+in vec3 vPos;
 in vec2 vUV;
 out vec4 fragColor;
-uniform vec3 uColor;
-uniform float uTime;       // seconds, advanced by deltaTime
-uniform float uIntensity;
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
+uniform sampler2D uImage;   // sRGB
+uniform vec2 uFit;
+uniform vec2 uPanelSize;    // opening width, height (m)
+uniform bool uRoundTop;
+uniform vec3 uNormal;
+uniform float uEmissive;
+uniform float uShimmer;     // UV offset = uShimmer * sin(uTime)
+uniform float uTime;
 void main() {
-    vec2 p = vUV * 2.0 - 1.0;                 // -1..1 across the opening
-    float r = length(p);
-    float angle = atan(p.y, p.x);
-    float twist = angle + (1.0 - r) * 4.0 - uTime * 1.6;   // time-based UV distortion
-    vec2 q = vec2(cos(twist), sin(twist)) * r;
-    float n = noise(q * 3.0 + uTime * 0.4) * 0.6 + noise(q * 7.0 - uTime * 0.7) * 0.4;
-    float bands = 0.5 + 0.5 * sin(twist * 3.0 + n * 6.0);
-    float falloff = smoothstep(1.0, 0.55, r);                // radial fade to the edge
-    float rim = smoothstep(0.72, 0.92, r) * smoothstep(1.0, 0.92, r);
-    float glow = (bands * 0.7 + n * 0.6 + (1.0 - r) * 0.4) * falloff + rim * 1.4;
-    fragColor = vec4(uColor * glow * uIntensity, 1.0);
+    if (uRoundTop) {
+        float r = uPanelSize.x * 0.5;
+        vec2 p = vec2((vUV.x - 0.5) * uPanelSize.x, vUV.y * uPanelSize.y - (uPanelSize.y - r));
+        if (p.y > 0.0 && dot(p, p) > r * r) discard;
+    }
+    vec2 uv = (vUV - 0.5) / uFit + 0.5;
+    bool inside = all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)));
+    vec3 albedo = inside ? texture(uImage, clamp(uv + vec2(uShimmer * sin(uTime)), 0.0, 1.0)).rgb : vec3(0.0);
+    vec3 color = lightSurface(normalize(uNormal), vPos, albedo, 0.7) + albedo * uEmissive;
+    fragColor = toDisplay(applyFog(color, vPos));
+}
+)";
+
+// Doom's halo glow: a camera-facing quad (uRight / uUp span it, already scaled and turned)
+// drawn additively, a soft radial falloff with six faint rays that turn with the quad.
+constexpr const char* glowVertexShader = R"(#version 330 core
+layout(location = 0) in vec3 aPos;   // unit quad in XY, -0.5..0.5
+uniform vec3 uCenter;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform mat4 uView;
+uniform mat4 uProj;
+out vec2 vUV;                        // -1..1
+void main() {
+    vUV = aPos.xy * 2.0;
+    gl_Position = uProj * uView * vec4(uCenter + uRight * aPos.x + uUp * aPos.y, 1.0);
+}
+)";
+
+constexpr const char* glowFragmentShader = R"(#version 330 core
+in vec2 vUV;
+out vec4 fragColor;
+uniform vec3 uColor;     // linear
+uniform float uIntensity;
+uniform float uExposure;
+void main() {
+    float r = length(vUV);
+    if (r >= 1.0) discard;
+    float core = exp(-r * r * 9.0);
+    float halo = pow(1.0 - r, 2.0) * (0.75 + 0.25 * cos(6.0 * atan(vUV.y, vUV.x)));
+    vec3 c = uColor * uIntensity * (core * 1.6 + halo * 0.6);
+    c = vec3(1.0) - exp(-c * 1.4 * uExposure);
+    fragColor = vec4(pow(c, vec3(1.0 / 2.2)), 1.0);
 }
 )";
 
@@ -630,7 +702,8 @@ struct FrameUniforms {
     GLint uSunDir{-1};
     GLint uSunColor{-1};
     GLint uAmbient{-1};
-    GLint uSunMasked{-1}, uSunWindowY{-1}, uSunWindow{-1}, uSunWindowSoft{-1};
+    GLint uSunWindowCount{-1}, uSunWindowPlane{-1}, uSunWindowU{-1}, uSunWindowV{-1}, uSunWindows{-1},
+        uSunWindowSoft{-1};
     GLint uLightCount{-1};
     GLint uLightPos{-1};
     GLint uLightColor{-1};
@@ -646,9 +719,11 @@ struct FrameUniforms {
         uSunDir = loc("uSunDir");
         uSunColor = loc("uSunColor");
         uAmbient = loc("uAmbient");
-        uSunMasked = loc("uSunMasked");
-        uSunWindowY = loc("uSunWindowY");
-        uSunWindow = loc("uSunWindow");
+        uSunWindowCount = loc("uSunWindowCount");
+        uSunWindowPlane = loc("uSunWindowPlane");
+        uSunWindowU = loc("uSunWindowU");
+        uSunWindowV = loc("uSunWindowV");
+        uSunWindows = loc("uSunWindows[0]");
         uSunWindowSoft = loc("uSunWindowSoft");
         uLightCount = loc("uLightCount");
         uLightPos = loc("uLightPos[0]");
@@ -679,10 +754,13 @@ struct FrameData {
     std::size_t lightCount{};
     glm::vec3 sunColor{};
     glm::vec3 ambient{};
-    // Optional: moon beam mask, spotlight, fog (all off by default).
-    bool sunMasked{false};
-    float sunWindowY{0.0F};
-    glm::vec4 sunWindow{0.0F};
+    // Optional: moonlight window mask, spotlight, fog (all off by default). The mask's windows
+    // are rectangles (centre u/v, half size u/v) in the plane dot(n, p) = w, axes u and v.
+    int sunWindowCount{0};
+    glm::vec4 sunWindowPlane{0.0F, 1.0F, 0.0F, 0.0F};
+    glm::vec3 sunWindowU{1.0F, 0.0F, 0.0F};
+    glm::vec3 sunWindowV{0.0F, 0.0F, 1.0F};
+    std::array<glm::vec4, 4> sunWindows{}; // MAX_SUN_WINDOWS in lightingGlsl
     float sunWindowSoft{0.25F};
     bool spotOn{false};
     glm::vec3 spotPos{};
@@ -742,9 +820,11 @@ void applyFrame(GLuint program, const FrameUniforms& uniforms, const FrameData& 
     glUniform3fv(uniforms.uLightColor, maxLights, glm::value_ptr(colors[0]));
     glUniform3fv(uniforms.uLightAtten, maxLights, glm::value_ptr(attenuations[0]));
 
-    glUniform1i(uniforms.uSunMasked, frame.sunMasked ? 1 : 0);
-    glUniform1f(uniforms.uSunWindowY, frame.sunWindowY);
-    glUniform4fv(uniforms.uSunWindow, 1, glm::value_ptr(frame.sunWindow));
+    glUniform1i(uniforms.uSunWindowCount, std::clamp(frame.sunWindowCount, 0, static_cast<int>(frame.sunWindows.size())));
+    glUniform4fv(uniforms.uSunWindowPlane, 1, glm::value_ptr(frame.sunWindowPlane));
+    glUniform3fv(uniforms.uSunWindowU, 1, glm::value_ptr(frame.sunWindowU));
+    glUniform3fv(uniforms.uSunWindowV, 1, glm::value_ptr(frame.sunWindowV));
+    glUniform4fv(uniforms.uSunWindows, static_cast<GLsizei>(frame.sunWindows.size()), glm::value_ptr(frame.sunWindows[0]));
     glUniform1f(uniforms.uSunWindowSoft, frame.sunWindowSoft);
     glUniform1i(uniforms.uSpotOn, frame.spotOn ? 1 : 0);
     glUniform3fv(uniforms.uSpotPos, 1, glm::value_ptr(frame.spotPos));
@@ -830,9 +910,9 @@ struct FloorRenderer {
     GLuint floorRough{};
     FrameUniforms frameUniforms;
     GLint uModel{-1}, uDiffuse{-1}, uNormal{-1}, uRough{-1};
-    std::vector<GLuint> floorVAO; // 0 = Library (unused: the hall model has a floor), 1 = Relic Room, 2.. = portal worlds
+    std::vector<GLuint> floorVAO; // 0 = Library (unused: the hall model has a floor), 1 = Relic Room
 
-    void init(const std::vector<sanctum::PortalWorld>& worlds) {
+    void init() {
         floorShader = linkProgram(floorVertexShader, withLighting(floorFragmentMain).c_str());
         frameUniforms.cache(floorShader);
         uModel = glGetUniformLocation(floorShader, "uModel");
@@ -850,9 +930,6 @@ struct FloorRenderer {
 
         floorVAO.push_back(createFloorQuad(NavigationController::layoutFor(SceneId::Library)));
         floorVAO.push_back(createFloorQuad(NavigationController::layoutFor(SceneId::RelicRoom)));
-        for (const sanctum::PortalWorld& world : worlds) {
-            floorVAO.push_back(createFloorQuad(world.layout));
-        }
     }
 
     // Builds the quad from the room's bounds: W x D metres, UVs 0..W/tile and 0..D/tile.
@@ -924,6 +1001,8 @@ struct ModelStyle {
     float emissive{0.0F};
     bool additive{false}; // glow effects add light instead of covering what is behind
     glm::vec4 clip{0.0F, 0.0F, 0.0F, 1.0F}; // see uClipPlane; the default never clips
+    float dissolve{0.0F};                   // see uDissolve
+    glm::vec3 dissolveEdge{0.0F};           // see uDissolveEdge
 };
 
 // One model shader program (static or skinned vertex shader, same fragment shader).
@@ -933,7 +1012,7 @@ struct ModelProgram {
     GLint uModel{-1}, uNormalMatrix{-1}, uBaseColorFactor{-1}, uRoughnessFactor{-1};
     GLint uTint{-1}, uEmissive{-1}, uAlphaMode{-1}, uAlphaCutoff{-1};
     GLint uHasBaseColorMap{-1}, uHasNormalMap{-1}, uHasMetalRoughMap{-1}, uClipPlane{-1};
-    GLint uBones{-1};
+    GLint uBones{-1}, uDissolve{-1}, uDissolveEdge{-1};
 
     void init(const char* vertexShader) {
         program = linkProgram(vertexShader, withLighting(modelFragmentMain).c_str());
@@ -952,6 +1031,8 @@ struct ModelProgram {
         uHasMetalRoughMap = loc("uHasMetalRoughMap");
         uClipPlane = loc("uClipPlane");
         uBones = loc("uBones[0]");
+        uDissolve = loc("uDissolve");
+        uDissolveEdge = loc("uDissolveEdge");
         glUseProgram(program);
         glUniform1i(loc("uBaseColorMap"), 0);
         glUniform1i(loc("uNormalMap"), 1);
@@ -965,9 +1046,10 @@ struct ModelRenderer {
     const ModelProgram* active = &staticProgram; // set by begin() / beginSkinned()
 
     std::vector<sanctum::Model> libraryModels; // one per libraryModels() entry (placed ones only)
-    std::vector<sanctum::Model> relicModels;   // one per relicRoomModels() entry (unloaded = MISSING)
+    std::vector<sanctum::Model> relicModels;   // one per relicRoomModels() entry
     sanctum::ModelMaterial stone;            // tiling wall texture for the code-built shell
     sanctum::Model player;                   // the player character (not a scene model)
+    sanctum::Model doom;                     // Victor von Doom, the Library stalker (not in a table)
 
     void init() {
         staticProgram.init(modelVertexShader);
@@ -986,8 +1068,10 @@ struct ModelRenderer {
         // The player character, shared by every scene.
         // Skinned on the GPU (bone data kept); other skinned models keep the CPU rest pose.
         player = sanctum::loadModel(assetPath(sanctum::playerModelPath), 2048, true);
+        // Doom is skinned on the GPU too, only so that his right arm can be raised (a fixed pose).
+        doom = sanctum::loadModel(assetPath(sanctum::doomModelPath), 2048, true);
 
-        // Stone for walls, niches, arches, window frames and portal frames.
+        // Stone for walls, niches, arches and window frames.
         stone.baseColorMap = sanctum::loadTexture(assetPath("textures/walls/rock_wall_05_diff_2k.jpg").c_str(), true);
         stone.normalMap = sanctum::loadTexture(assetPath("textures/walls/rock_wall_05_nor_gl_2k.jpg").c_str(), false);
         // Greyscale roughness map: the shader reads roughness from the green channel.
@@ -1005,6 +1089,8 @@ struct ModelRenderer {
         glUniform3fv(active->uTint, 1, glm::value_ptr(white));
         glUniform1f(active->uEmissive, 0.0F);
         glUniform4f(active->uClipPlane, 0.0F, 0.0F, 0.0F, 1.0F);
+        glUniform1f(active->uDissolve, 0.0F);
+        glUniform3f(active->uDissolveEdge, 0.0F, 0.0F, 0.0F);
         glUniform4fv(active->uBaseColorFactor, 1, glm::value_ptr(stone.baseColorFactor));
         glUniform1f(active->uRoughnessFactor, stone.roughnessFactor);
         glUniform1i(active->uAlphaMode, 0);
@@ -1067,6 +1153,8 @@ struct ModelRenderer {
         glUniform3fv(active->uTint, 1, glm::value_ptr(style.tint));
         glUniform1f(active->uEmissive, style.emissive);
         glUniform4fv(active->uClipPlane, 1, glm::value_ptr(style.clip));
+        glUniform1f(active->uDissolve, style.dissolve);
+        glUniform3fv(active->uDissolveEdge, 1, glm::value_ptr(style.dissolveEdge));
         if (pass == ModelPass::Blend) {
             glBlendFunc(GL_SRC_ALPHA, style.additive ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
         }
@@ -1132,48 +1220,16 @@ glm::mat4 centerModel(const sanctum::Model& m, glm::vec3 center, float width, fl
     return glm::translate(t, -(m.boundsMin + m.boundsMax) * 0.5F);
 }
 
-// Box walls and ceiling for the portal worlds (`tint` colours them).
-void drawRoomShell(const sanctum::SceneLayout& layout, const sanctum::RoomCutaway& cut,
-                   glm::vec3 tint = glm::vec3(1.0F)) {
-    const float x0 = layout.minX;
-    const float x1 = layout.maxX;
-    const float z0 = layout.minZ;
-    const float z1 = layout.maxZ;
-    const float h = layout.height;
-    const float cx = (x0 + x1) * 0.5F;
-    const float cz = (z0 + z1) * 0.5F;
-    const float halfW = (x1 - x0) * 0.5F;
-    const float halfD = (z1 - z0) * 0.5F;
-
-    // The textured floor quad (FloorRenderer) sits at y = 0. This thin slab just below it
-    // gives the floor visible thickness in the edge-on Front and Side views.
-    renderer.box({cx, -0.06F, cz}, {halfW, 0.05F, halfD}, {srgb(53, 43, 61), 0.9F});
-
-    // Closed room: all 4 walls + ceiling, skipping whichever face blocks a fixed view.
-    const Material wall{srgb(88, 72, 104) * tint, 0.9F};
-    const Material sideWall{srgb(74, 62, 92) * tint, 0.9F};
-    const Material ceiling{srgb(60, 50, 76) * tint, 0.95F};
-    renderer.box({cx, h * 0.5F, z0 - 0.1F}, {halfW + 0.2F, h * 0.5F, 0.1F}, wall);       // -Z wall
-    renderer.box({x0 - 0.1F, h * 0.5F, cz}, {0.1F, h * 0.5F, halfD}, sideWall);           // -X wall
-    if (!cut.hideFrontWall) {
-        renderer.box({cx, h * 0.5F, z1 + 0.1F}, {halfW + 0.2F, h * 0.5F, 0.1F}, wall);   // +Z wall
-    }
-    if (!cut.hideRightWall) {
-        renderer.box({x1 + 0.1F, h * 0.5F, cz}, {0.1F, h * 0.5F, halfD}, sideWall);       // +X wall
-    }
-    if (!cut.hideCeiling) {
-        renderer.box({cx, h + 0.1F, cz}, {halfW + 0.2F, 0.1F, halfD + 0.2F}, ceiling);    // ceiling
-    }
-}
-
-
 // All Library light values (see LibraryLighting.hpp). Mutable on purpose: horror mode can
 // dim, recolour, flare or strobe any of them at run time; everything below reads it each frame.
 sanctum::LibraryLighting gLibraryLighting = sanctum::makeLibraryLighting();
 
-// Point lights in the Library: the four candles, then the green entrance light. 5 of the
-// shader's 8 slots; the spotlight and the moon have their own uniforms.
-constexpr std::size_t libraryPointLightCount = std::tuple_size_v<decltype(gLibraryLighting.candles)> + 1;
+// Point lights in the Library: the four candles, the green entrance light, then the green
+// halo in Doom's hand (black while he is hidden). 6 of the shader's 8 slots; the spotlight and
+// the moon have their own uniforms.
+constexpr std::size_t libraryPointLightCount = std::tuple_size_v<decltype(gLibraryLighting.candles)> + 2;
+// Doom's halo light this frame, set by updateDoom() (see the Doom stalker section).
+PointLight gDoomHaloLight{glm::vec3(0.0F), glm::vec3(0.0F), glm::vec3(1.0F, 0.35F, 0.9F)};
 static_assert(libraryPointLightCount <= 8, "the lighting shader holds at most MAX_LIGHTS = 8 point lights");
 
 // Candle flame brightness this frame (0 when the candle is off), shared by light and flame.
@@ -1194,6 +1250,7 @@ const std::array<PointLight, libraryPointLightCount>& libraryLights() {
     const sanctum::EntranceLight& e = l.entranceLight;
     lights[l.candles.size()] = {e.position, sanctum::displayToLinear(e.color) * e.intensity * entrancePulse(),
                                  e.attenuation.asVec3()};
+    lights[l.candles.size() + 1] = gDoomHaloLight;
     return lights;
 }
 
@@ -1203,9 +1260,11 @@ void applyLibraryLighting(FrameData& frame, bool orthographic) {
     frame.ambient = l.ambient;
     frame.sunDir = glm::normalize(l.moon.towardsLight);
     frame.sunColor = l.moon.enabled ? sanctum::displayToLinear(l.moon.color) * l.moon.intensity : glm::vec3(0.0F);
-    frame.sunMasked = true;
-    frame.sunWindowY = l.moon.windowHeight;
-    frame.sunWindow = {l.moon.windowCenter, l.moon.windowHalfSize};
+    frame.sunWindowCount = 1; // one high window: the plane y = windowHeight, axes x and z
+    frame.sunWindowPlane = {0.0F, 1.0F, 0.0F, l.moon.windowHeight};
+    frame.sunWindowU = {1.0F, 0.0F, 0.0F};
+    frame.sunWindowV = {0.0F, 0.0F, 1.0F};
+    frame.sunWindows[0] = {l.moon.windowCenter, l.moon.windowHalfSize};
     frame.sunWindowSoft = l.moon.edgeSoftness;
     frame.spotOn = l.spot.enabled;
     frame.spotPos = l.spot.position;
@@ -1246,14 +1305,14 @@ void drawLibrary(const sanctum::RoomCutaway& cut) {
         drawCandle(cb + glm::vec3(dx, h, 0.0F), dx == 0.0F ? 0.16F : 0.12F, l.candles[1]);
     }
 
-    // Wall sconces on two piers: a bracket and a candle.
+    // Wall sconce on the north-east pier: a bracket and a candle (the west middle pier has the
+    // wall torch model, lit by candles[3]).
     auto sconce = [&](glm::vec3 mount, float outward, const sanctum::CandleLight& light) {
         renderer.box(mount + glm::vec3(-outward * 0.06F, 0.0F, 0.0F), {0.06F, 0.02F, 0.05F}, iron); // arm to the pier
         renderer.box(mount + glm::vec3(0.0F, -0.08F, 0.0F), {0.015F, 0.08F, 0.015F}, iron);        // drip pin
         drawCandle(mount, 0.14F, light);
     };
     sconce(props::entranceSconce(), -1.0F, l.candles[2]); // on the pier's west face
-    sconce(props::westSconce(), 1.0F, l.candles[3]);      // on the pier's east face
 
     // Green rim around the east (entrance) door: thin emissive strips, unlit and unfogged.
     // The Side view cuts the +X wall away and the Top view everything above the aisle ceiling.
@@ -1277,13 +1336,8 @@ void drawLibrary(const sanctum::RoomCutaway& cut) {
 }
 
 // ---------------------------------------------------------------------------
-// Relic Room: code-built shell, model table, portals
+// Relic Room: code-built shell, model table, location pictures, lighting
 // ---------------------------------------------------------------------------
-
-const glm::vec3 centralRelicColor = srgb(101, 193, 231);
-const glm::vec3 missingTint = srgb(255, 0, 255); // bright magenta marks a MISSING model
-
-glm::vec3 toGlm(const std::array<float, 3>& c) { return {c[0], c[1], c[2]}; }
 
 struct RelicRoomShell {
     sanctum::RoomMesh stone; // walls, niches, window frames, mullions, arches, pedestal, block
@@ -1320,7 +1374,7 @@ struct RelicRoomShell {
             if (o.through) b.addWindow(east, o);
         }
 
-        // North wall: plain stone behind the sling-ring portal.
+        // North wall: plain stone.
         b.setPart(ShellPart::Always);
         b.addWallWithNiches({{room.minX, 0.0F, room.minZ}, {1, 0, 0}, {0, 0, 1}, room.maxX - room.minX, H, T}, {});
 
@@ -1338,12 +1392,12 @@ struct RelicRoomShell {
         b.addBox({0.0F, 0.5F, 0.0F}, {0.72F, 0.5F, 0.72F});
         b.addBox({0.0F, 1.03F, 0.0F}, {0.78F, 0.04F, 0.78F});
         b.addBox({-6.0F, 0.525F, 9.0F}, {0.35F, 0.525F, 0.3F}, glm::radians(-33.7F));
-        // Portals 2-4 are framed by stone arches (portal 1 uses the downloaded pillar model).
-        for (const sanctum::Portal& portal : sanctum::relicRoomPortals()) {
-            if (!portal.frameModel.empty()) continue;
-            const sanctum::PortalSurface& s = portal.surface;
-            b.addArch({s.center.x, 0.0F, s.center.z}, toGlm(s.normal), s.width + 0.1F,
-                      s.center.y + s.height * 0.5F + 0.05F, 0.45F, 0.7F);
+        // Pictures 2-4 are framed by stone arches around their openings (picture 1 by the
+        // downloaded pillar model).
+        for (const sanctum::LocationPicture& picture : sanctum::relicRoomPictures()) {
+            if (!picture.frameModel.empty()) continue;
+            b.addArch({picture.center.x, 0.0F, picture.center.z}, toGlm(picture.normal), picture.width,
+                      picture.center.y + picture.height * 0.5F, 0.45F, 0.7F);
         }
 
         stone = b.upload(sanctum::RoomMaterial::Stone);
@@ -1355,21 +1409,67 @@ struct RelicRoomShell {
 
 RelicRoomShell relicShell;
 
-// Pulsing point lights (the pulse advances with gTime, i.e. by deltaTime). Updated in place
-// every frame; FrameData keeps a pointer to this array.
-const std::array<PointLight, 8>& relicRoomLights() {
-    static std::array<PointLight, 8> lights{};
-    lights[0] = {{0.0F, 2.0F, 0.0F}, centralRelicColor * 4.5F};          // relic glow
-    lights[1] = {{0.0F, 0.6F, 0.0F}, srgb(90, 255, 120) * 1.6F};         // spell circle
-    const auto& portalList = sanctum::relicRoomPortals();
-    for (std::size_t i = 0; i < portalList.size() && i < 4; ++i) {
-        const sanctum::PortalSurface& s = portalList[i].surface;
-        const float pulse = 2.0F + 0.9F * std::sin(gTime * 2.2F + static_cast<float>(i) * 1.3F);
-        lights[2 + i] = {toGlm(s.center) + toGlm(s.normal) * 0.8F, toGlm(portalList[i].color) * pulse};
+// All Relic Room light values (see RelicRoomLighting.hpp), mutable for horror mode like
+// gLibraryLighting; read every frame.
+sanctum::RelicRoomLighting gRelicRoomLighting = sanctum::makeRelicRoomLighting();
+
+constexpr std::size_t relicPointLightCount = std::tuple_size_v<decltype(gRelicRoomLighting.candles)>;
+static_assert(relicPointLightCount <= 8, "the lighting shader holds at most MAX_LIGHTS = 8 point lights");
+
+// The four candles, evaluated every frame (flicker uses gTime).
+const std::array<PointLight, relicPointLightCount>& relicRoomLights() {
+    static std::array<PointLight, relicPointLightCount> lights{};
+    const sanctum::RelicRoomLighting& l = gRelicRoomLighting;
+    for (std::size_t i = 0; i < l.candles.size(); ++i) {
+        const sanctum::CandleLight& c = l.candles[i];
+        lights[i] = {c.position, sanctum::displayToLinear(c.color) * c.intensity * candleFlicker(c), c.attenuation.asVec3()};
     }
-    lights[6] = {{0.0F, 2.4F, -14.0F}, glm::vec3(1.0F, 0.45F, 0.1F) * 2.2F}; // sling-ring portal
-    lights[7] = {{-6.0F, 1.8F, 9.0F}, glm::vec3(1.0F, 0.8F, 0.5F) * 1.2F};   // spellbook
     return lights;
+}
+
+// Moonlight through the east clerestory windows, the pedestal spotlight and the fog.
+void applyRelicRoomLighting(FrameData& frame, bool orthographic) {
+    const sanctum::RelicRoomLighting& l = gRelicRoomLighting;
+    const sanctum::RelicMoonLight& m = l.moon;
+    frame.ambient = l.ambient;
+    frame.sunDir = glm::normalize(m.towardsLight);
+    frame.sunColor = m.enabled ? sanctum::displayToLinear(m.color) * m.intensity : glm::vec3(0.0F);
+    // Windows in the plane x = windowPlaneX, rectangles in (z, y).
+    frame.sunWindowCount = static_cast<int>(m.windowCentersZ.size());
+    frame.sunWindowPlane = {1.0F, 0.0F, 0.0F, m.windowPlaneX};
+    frame.sunWindowU = {0.0F, 0.0F, 1.0F};
+    frame.sunWindowV = {0.0F, 1.0F, 0.0F};
+    for (std::size_t i = 0; i < m.windowCentersZ.size(); ++i) {
+        frame.sunWindows[i] = {m.windowCentersZ[i], m.windowCenterY, m.windowHalfSize};
+    }
+    frame.sunWindowSoft = m.edgeSoftness;
+    frame.spotOn = l.spot.enabled;
+    frame.spotPos = l.spot.position;
+    frame.spotDir = glm::normalize(l.spot.target - l.spot.position);
+    frame.spotColor = sanctum::displayToLinear(l.spot.color) * l.spot.intensity;
+    frame.spotCos = {std::cos(glm::radians(l.spot.innerDegrees)), std::cos(glm::radians(l.spot.outerDegrees))};
+    frame.spotAtten = l.spot.attenuation.asVec3();
+    frame.fogColor = sanctum::displayToLinear(l.fogColor);
+    // As in the Library, fog is for the perspective views: the fixed views look from far away.
+    frame.fogDensity = orthographic ? 0.0F : l.fogDensity;
+}
+
+// Candle props: one in the west niche, three on iron stands (column, Location 4 frame,
+// spellbook).
+void drawRelicRoomCandles() {
+    namespace props = sanctum::relic_props;
+    const sanctum::RelicRoomLighting& l = gRelicRoomLighting;
+    const Material iron{srgb(40, 36, 34), 0.35F};
+    drawCandle(props::nicheCandleBase(), props::candleHeight, l.candles[0]);
+    const std::array<glm::vec3, 3> stands{props::columnStandBase(), props::pictureStandBase(), props::spellbookStandBase()};
+    for (std::size_t i = 0; i < stands.size(); ++i) {
+        const glm::vec3 base = stands[i];
+        const float h = props::standHeight;
+        renderer.box(base + glm::vec3(0.0F, 0.03F, 0.0F), {0.15F, 0.03F, 0.15F}, iron);  // foot
+        renderer.box(base + glm::vec3(0.0F, h * 0.5F, 0.0F), {0.02F, h * 0.5F, 0.02F}, iron); // shaft
+        renderer.box(base + glm::vec3(0.0F, h - 0.015F, 0.0F), {0.07F, 0.015F, 0.07F}, iron); // drip tray
+        drawCandle(base + glm::vec3(0.0F, h, 0.0F), props::candleHeight, l.candles[i + 1]);
+    }
 }
 
 // Model matrix for a table entry (spinning entries turn with gTime).
@@ -1420,20 +1520,6 @@ void checkLibraryTablePlacement() {
                 std::fabs(gapMm) <= 1.0F ? "OK, resting on the table" : "WRONG: floating or sinking");
 }
 
-// Magenta stand-ins for MISSING models (empty path or failed load), drawn by the box renderer.
-void drawRelicRoomStandIns() {
-    const auto& slots = sanctum::relicRoomModels();
-    const Material missing{missingTint, 0.5F, 0.8F};
-    for (std::size_t i = 0; i < slots.size(); ++i) {
-        const sanctum::ModelSlot& slot = slots[i];
-        if (!slot.placed || models.relicModels[i].loaded) continue;
-        const glm::vec3 size = toGlm(slot.standInSize);
-        glm::vec3 center = toGlm(slot.position);
-        if (slot.mode == sanctum::SizeMode::Height) center.y += size.y * 0.5F;
-        renderer.box(center, size * 0.5F, missing, glm::radians(slot.yawDegrees));
-    }
-}
-
 // A room model cannot drop single walls like the code-built shells, so the fixed views cut it
 // with a plane instead (a section view): Top removes everything above the aisle ceiling,
 // Front the +Z wall and apse, Side the +X wall and its bookcases. Planes sit just inside the
@@ -1454,6 +1540,7 @@ void drawRoomModels(bool library, const sanctum::SceneLayout& layout, const sanc
         for (std::size_t i = 0; i < slots.size(); ++i) {
             const sanctum::Model& model = models.libraryModels[i];
             if (!slots[i].placed || !model.loaded) continue;
+            if (slots[i].ceilingFeature && cut.hideCeiling) continue;
             ModelStyle style;
             if (slots[i].roomShell) style.clip = roomCutPlane(layout, cut);
             models.draw(model, placeSlot(model, slots[i]), pass, style);
@@ -1466,19 +1553,17 @@ void drawRoomModels(bool library, const sanctum::SceneLayout& layout, const sanc
         if (!slots[i].placed || !model.loaded) continue;
         ModelStyle style;
         if (slots[i].glow > 0.0F) {
-            style = {glm::vec3(1.0F), slots[i].glow, true};
+            style = {glm::vec3(1.0F), slots[i].glow * gRelicRoomLighting.modelGlow, true};
         }
         models.draw(model, placeSlot(model, slots[i]), pass, style);
     }
 }
 
-// Portal swirls, the window sky and the Library entrance mist.
+// The window sky and the Library entrance mist.
 struct EffectsRenderer {
-    GLuint portalProgram{};
     GLuint skyProgram{};
     GLuint mistProgram{};
     Mesh quad; // unit quad in XY, facing +Z
-    GLint pModel{-1}, pView{-1}, pProj{-1}, pColor{-1}, pTime{-1}, pIntensity{-1};
     GLint sView{-1}, sProj{-1}, sTime{-1};
     GLint mModel{-1}, mView{-1}, mProj{-1}, mColor{-1}, mAlpha{-1}, mTime{-1}, mExposure{-1};
 
@@ -1491,13 +1576,6 @@ struct EffectsRenderer {
         mAlpha = glGetUniformLocation(mistProgram, "uAlpha");
         mTime = glGetUniformLocation(mistProgram, "uTime");
         mExposure = glGetUniformLocation(mistProgram, "uExposure");
-        portalProgram = linkProgram(portalVertexShader, portalFragmentShader);
-        pModel = glGetUniformLocation(portalProgram, "uModel");
-        pView = glGetUniformLocation(portalProgram, "uView");
-        pProj = glGetUniformLocation(portalProgram, "uProj");
-        pColor = glGetUniformLocation(portalProgram, "uColor");
-        pTime = glGetUniformLocation(portalProgram, "uTime");
-        pIntensity = glGetUniformLocation(portalProgram, "uIntensity");
         skyProgram = linkProgram(skyVertexShader, skyFragmentShader);
         sView = glGetUniformLocation(skyProgram, "uView");
         sProj = glGetUniformLocation(skyProgram, "uProj");
@@ -1516,32 +1594,8 @@ struct EffectsRenderer {
         ModelRenderer::drawParts(mesh, cut);
     }
 
-    // Additive pass: no depth writes, no culling. endPortals() restores the state.
-    void beginPortals(const FrameData& frame) {
-        glUseProgram(portalProgram);
-        glUniformMatrix4fv(pView, 1, GL_FALSE, glm::value_ptr(frame.view));
-        glUniformMatrix4fv(pProj, 1, GL_FALSE, glm::value_ptr(frame.proj));
-        glUniform1f(pTime, gTime);
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_ONE, GL_ONE);
-        glDepthMask(GL_FALSE);
-        glDisable(GL_CULL_FACE);
-        glBindVertexArray(quad.vao);
-    }
-
-    void portal(const sanctum::Portal& p, float phase) {
-        const sanctum::PortalSurface& s = p.surface;
-        const glm::vec3 n = glm::normalize(toGlm(s.normal));
-        const glm::vec3 right = glm::normalize(glm::cross(glm::vec3(0.0F, 1.0F, 0.0F), n));
-        const glm::mat4 model(glm::vec4(right * s.width, 0.0F), glm::vec4(0.0F, s.height, 0.0F, 0.0F),
-                              glm::vec4(n, 0.0F), glm::vec4(toGlm(s.center), 1.0F));
-        glUniformMatrix4fv(pModel, 1, GL_FALSE, glm::value_ptr(model));
-        glUniform3fv(pColor, 1, p.color.data());
-        glUniform1f(pIntensity, 0.85F + 0.15F * std::sin(gTime * 2.2F + phase));
-        glDrawElements(GL_TRIANGLES, quad.indexCount, GL_UNSIGNED_INT, nullptr);
-    }
-
-    static void endPortals() {
+    // Ends an additive pass (no depth writes, no culling) and restores the default state.
+    static void endAdditive() {
         glDepthMask(GL_TRUE);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDisable(GL_BLEND);
@@ -1574,128 +1628,442 @@ struct EffectsRenderer {
         glDisable(GL_CULL_FACE);
         glBindVertexArray(quad.vao);
         glDrawElements(GL_TRIANGLES, quad.indexCount, GL_UNSIGNED_INT, nullptr);
-        endPortals();
+        endAdditive();
     }
 };
 
 EffectsRenderer effects;
 
 // ---------------------------------------------------------------------------
-// Portals, portal worlds and E interaction
+// Location pictures in the Relic Room's four frames
 // ---------------------------------------------------------------------------
 
-struct PortalRuntime {
-    std::vector<sanctum::PortalWorld> worlds;               // same order as relicRoomPortals()
-    sanctum::InteractableRegistry relicTargets;             // four portals + the spellbook
-    sanctum::InteractableRegistry libraryTargets;           // the magic book set on the reading table
-    std::vector<sanctum::InteractableRegistry> worldTargets; // each world's return portal
-    sanctum::PortalTransition transition;
-    int activeWorld{-1};  // world the player is in, or -1
-    int pendingWorld{-1}; // world being entered when the transition finishes
-    bool pendingReturn{};
-    int usedPortal{-1};   // relic portal the player came through
+// Where a picture's image is looked for: the source tree's assets first (so a photo dropped
+// into assets/textures/locations shows on the next run, without a rebuild), then the copy
+// next to the exe. .jpg is the documented name; .jpeg and .png are accepted too.
+std::string findLocationImage(const std::string& relativeJpg) {
+    std::vector<std::filesystem::path> roots;
+#ifdef SANCTUM_SOURCE_ASSETS_DIR
+    roots.push_back(std::filesystem::u8path(SANCTUM_SOURCE_ASSETS_DIR));
+#endif
+    roots.push_back(std::filesystem::u8path(assetPath("")));
+    const std::filesystem::path rel(relativeJpg);
+    for (const std::filesystem::path& root : roots) {
+        for (const char* ext : {".jpg", ".jpeg", ".png"}) {
+            std::filesystem::path candidate = root / rel;
+            candidate.replace_extension(ext);
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(candidate, ec)) return candidate.string();
+        }
+    }
+    return {};
+}
 
-    void init();
-    void begin(const sanctum::PortalSurface& surface);
-    void update(float deltaSeconds);
-    [[nodiscard]] const sanctum::InteractableRegistry* targets() const {
-        if (activeWorld >= 0) return &worldTargets[static_cast<std::size_t>(activeWorld)];
-        return navigation.scene() == SceneId::RelicRoom ? &relicTargets : &libraryTargets;
+// Dark grey placeholder with "location N" written across it (stb_easy_font, rasterised into
+// the pixels), at the opening's aspect ratio so it fills the whole panel.
+GLuint locationPlaceholder(int number, float aspect, int& width, int& height) {
+    width = 512;
+    height = std::clamp(static_cast<int>(std::lround(512.0F / std::max(aspect, 0.05F))), 64, 2048);
+    std::vector<unsigned char> pixels(static_cast<std::size_t>(width * height * 3), 46);
+    char text[32]{};
+    std::snprintf(text, sizeof(text), "location %d", number);
+    static char quads[16 * 1024];
+    const int quadCount = stb_easy_font_print(0.0F, 0.0F, text, nullptr, quads, sizeof(quads));
+    const float textWidth = static_cast<float>(stb_easy_font_width(text));
+    const float k = static_cast<float>(width) * 0.8F / std::max(textWidth, 1.0F); // pixels per font unit
+    const float x0 = static_cast<float>(width) * 0.1F;
+    const float y0 = static_cast<float>(height) * 0.5F - 3.5F * k; // the font is about 7 units tall
+    for (int q = 0; q < quadCount; ++q) {
+        const auto* v = reinterpret_cast<const float*>(quads + q * 64); // 4 vertices of 16 bytes
+        const int ax = static_cast<int>(x0 + v[0] * k);
+        const int ay = static_cast<int>(y0 + v[1] * k);
+        const int bx = static_cast<int>(x0 + v[8] * k);
+        const int by = static_cast<int>(y0 + v[9] * k);
+        for (int y = std::max(ay, 0); y < std::min(by, height); ++y) {
+            for (int x = std::max(ax, 0); x < std::min(bx, width); ++x) {
+                // Text rows run top-down; texture rows bottom-up.
+                unsigned char* px = &pixels[static_cast<std::size_t>(((height - 1 - y) * width + x) * 3)];
+                px[0] = px[1] = px[2] = 205;
+            }
+        }
+    }
+    GLuint id = 0;
+    glGenTextures(1, &id);
+    glBindTexture(GL_TEXTURE_2D, id);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    return id;
+}
+
+struct PictureRenderer {
+    struct Panel {
+        GLuint texture{};
+        sanctum::PictureFit fit;
+    };
+
+    GLuint program{};
+    FrameUniforms frameUniforms;
+    GLint uModel{-1}, uImage{-1}, uFit{-1}, uPanelSize{-1}, uRoundTop{-1}, uNormal{-1};
+    GLint uEmissive{-1}, uShimmer{-1}, uTime{-1};
+    std::vector<Panel> panels; // one per relicRoomPictures() entry
+
+    void init() {
+        program = linkProgram(pictureVertexShader, withLighting(pictureFragmentMain).c_str());
+        frameUniforms.cache(program);
+        auto loc = [this](const char* name) { return glGetUniformLocation(program, name); };
+        uModel = loc("uModel");
+        uImage = loc("uImage");
+        uFit = loc("uFit");
+        uPanelSize = loc("uPanelSize");
+        uRoundTop = loc("uRoundTop");
+        uNormal = loc("uNormal");
+        uEmissive = loc("uEmissive");
+        uShimmer = loc("uShimmer");
+        uTime = loc("uTime");
+
+        const auto& pictures = sanctum::relicRoomPictures();
+        for (std::size_t i = 0; i < pictures.size(); ++i) {
+            const sanctum::LocationPicture& picture = pictures[i];
+            Panel panel;
+            int w = 0;
+            int h = 0;
+            const std::string file = findLocationImage(picture.imagePath);
+            if (!file.empty()) {
+                panel.texture = sanctum::loadTexture(file.c_str(), true, true, 2048, &w, &h);
+            }
+            if (panel.texture == 0) {
+                std::printf("%s: no image at assets/%s, showing the \"location %zu\" placeholder\n",
+                            picture.name.c_str(), picture.imagePath.c_str(), i + 1);
+                panel.texture = locationPlaceholder(static_cast<int>(i + 1), picture.width / picture.height, w, h);
+            }
+            // The shimmer samples just past the edges: clamp instead of wrapping to the far side.
+            glBindTexture(GL_TEXTURE_2D, panel.texture);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            panel.fit = sanctum::fitPicture(static_cast<float>(w), static_cast<float>(h), picture.width, picture.height);
+            std::printf("%s: image %dx%d in a %.2f x %.2f m opening, covers %.0f%% x %.0f%%\n", picture.name.c_str(), w, h,
+                        picture.width, picture.height, panel.fit.width * 100.0F, panel.fit.height * 100.0F);
+            panels.push_back(panel);
+        }
+    }
+
+    // Lit, fogged panels drawn with the opaque geometry (depth tested, front faces only).
+    void draw(const FrameData& frame, const Mesh& quad) {
+        applyFrame(program, frameUniforms, frame);
+        const sanctum::RelicRoomLighting& l = gRelicRoomLighting;
+        glUniform1i(uImage, 0);
+        glUniform1f(uEmissive, l.pictureEmissive);
+        glUniform1f(uShimmer, l.pictureShimmer);
+        glUniform1f(uTime, gTime);
+        glBindVertexArray(quad.vao);
+        glActiveTexture(GL_TEXTURE0);
+        const auto& pictures = sanctum::relicRoomPictures();
+        for (std::size_t i = 0; i < pictures.size() && i < panels.size(); ++i) {
+            const sanctum::LocationPicture& p = pictures[i];
+            const glm::vec3 n = glm::normalize(toGlm(p.normal));
+            const glm::vec3 right = glm::normalize(glm::cross(glm::vec3(0.0F, 1.0F, 0.0F), n)); // the viewer's right
+            const glm::mat4 model(glm::vec4(right * p.width, 0.0F), glm::vec4(0.0F, p.height, 0.0F, 0.0F),
+                                  glm::vec4(n, 0.0F), glm::vec4(toGlm(p.center), 1.0F));
+            glUniformMatrix4fv(uModel, 1, GL_FALSE, glm::value_ptr(model));
+            glUniform2f(uFit, panels[i].fit.width, panels[i].fit.height);
+            glUniform2f(uPanelSize, p.width, p.height);
+            glUniform1i(uRoundTop, p.roundTop ? 1 : 0);
+            glUniform3fv(uNormal, 1, glm::value_ptr(n));
+            glBindTexture(GL_TEXTURE_2D, panels[i].texture);
+            glDrawElements(GL_TRIANGLES, quad.indexCount, GL_UNSIGNED_INT, nullptr);
+        }
     }
 };
 
-PortalRuntime portals;
+PictureRenderer pictures;
 
-void PortalRuntime::init() {
-    const auto& relicPortals = sanctum::relicRoomPortals();
-    const sanctum::DestinationRegistry destinations = sanctum::defaultDestinations();
-    for (std::size_t i = 0; i < relicPortals.size(); ++i) {
-        const sanctum::SceneFactory* factory = destinations.find(relicPortals[i].name);
-        worlds.push_back(factory ? (*factory)() : sanctum::PortalWorld{});
-        if (!factory) {
-            std::printf("No destination registered for %s\n", relicPortals[i].name.c_str());
-            continue;
+// ---------------------------------------------------------------------------
+// Victor von Doom: the Library stalker (logic in DoomStalker.hpp, drawing here)
+// ---------------------------------------------------------------------------
+
+// All timings, distances and colours are in gDoom.config() (DoomStalkerConfig).
+sanctum::DoomStalker gDoom;
+// Seconds left of the green scare pulse. The demo has no screen vignette yet: a vignette
+// renderer can read this (and DoomStalkerConfig::vignetteColor / vignetteSeconds).
+float gDoomVignettePulse = 0.0F;
+
+// Hook for the sound teammate: the scare sting when Doom is first seen in an appearance.
+void playSting() {}
+
+// His fixed pose: the right arm raised (upper arm swung forward, forearm bent up) so the halo
+// is held up in front of him, and the palm point the halo hangs off. GPU skinning is used only
+// for this pose; it is computed once.
+struct DoomRig {
+    sanctum::Animator animator;
+    bool posed{false};
+    // Palm (between the wrist and the middle finger's base) in model space, after the pose.
+    // Fallback if the bones are missing: the right hand's measured rest position.
+    glm::vec3 palm{-1.08F, 2.63F, -0.04F};
+
+    void bind(const sanctum::Model& model, const sanctum::DoomStalkerConfig& c) {
+        if (!model.loaded) return;
+        if (!model.skinned) {
+            std::printf("Doom: no GPU skin, drawn in the rest pose; halo at the hand's rest position\n");
+            return;
         }
-        relicTargets.add(sanctum::makeInteractable(relicPortals[i], [this, i] {
-            pendingWorld = static_cast<int>(i);
-            pendingReturn = false;
-            begin(sanctum::relicRoomPortals()[i].surface);
+        animator.bind(model);
+        // The bones are Mixamo ("mixamorig:RightHand_042_15"): matched by prefix.
+        auto find = [&model](const char* prefix) {
+            for (std::size_t i = 0; i < model.nodes.size(); ++i) {
+                if (model.nodes[i].name.rfind(prefix, 0) == 0) return static_cast<int>(i);
+            }
+            return -1;
+        };
+        const int arm = find("mixamorig:RightArm_");
+        const int forearm = find("mixamorig:RightForeArm_");
+        const int hand = find("mixamorig:RightHand_");
+        const int middle = find("mixamorig:RightHandMiddle1_");
+        auto name = [&](int n) { return n >= 0 ? animator.nodeName(n).c_str() : "(missing)"; };
+        std::printf("Doom right arm: %s, %s, %s, %s\n", name(arm), name(forearm), name(hand), name(middle));
+        if (arm < 0 || forearm < 0 || hand < 0) return;
+
+        const glm::vec3 palmRest =
+            middle >= 0 ? (animator.restPosition(hand) + animator.restPosition(middle)) * 0.5F : animator.restPosition(hand);
+        // He faces +Z with Y up, so both bends turn about the model's X axis. The signs are
+        // picked by trying them: the upper arm must move the hand forward, the forearm up.
+        const glm::vec3 lateral(1.0F, 0.0F, 0.0F);
+        auto pose = [&](float armSign, float forearmSign) {
+            animator.resetPose();
+            animator.rotate(arm, animator.rotationAbout(arm, lateral, armSign * c.upperArmRaiseDegrees));
+            animator.rotate(forearm, animator.rotationAbout(forearm, lateral, forearmSign * c.forearmBendDegrees));
+            animator.update();
+            return animator.position(hand);
+        };
+        const float armSign = pose(1.0F, 0.0F).z >= pose(-1.0F, 0.0F).z ? 1.0F : -1.0F;
+        const float forearmSign = pose(armSign, 1.0F).y >= pose(armSign, -1.0F).y ? 1.0F : -1.0F;
+        pose(armSign, forearmSign);
+        palm = animator.posedPoint(hand, palmRest);
+        posed = true;
+        const glm::vec3 restHand = animator.restPosition(hand);
+        const glm::vec3 handNow = animator.position(hand);
+        std::printf("Doom right hand (model units): rest (%.2f, %.2f, %.2f) hanging down, raised to (%.2f, %.2f, %.2f); "
+                    "palm (%.2f, %.2f, %.2f)\n",
+                    restHand.x, restHand.y, restHand.z, handNow.x, handNow.y, handNow.z, palm.x, palm.y, palm.z);
+    }
+};
+
+DoomRig doomRig;
+
+// Where he is drawn and where his halo is this frame (set by updateDoom()).
+struct DoomFrame {
+    glm::mat4 placement{1.0F};
+    glm::vec3 halo{};
+    float flare{0.0F};      // halo brightness (0 hidden, 1 normal, up to vanishFlare)
+    float visibility{0.0F}; // 0 gone .. 1 solid
+};
+DoomFrame gDoomFrame;
+std::size_t gDoomTarget = 0; // his entry in the Library's E registry
+
+// One registry per scene; the closest valid target in the active scene wins.
+struct Interactions {
+    sanctum::InteractableRegistry relicTargets;   // the spellbook
+    sanctum::InteractableRegistry libraryTargets; // the magic book set on the reading table
+
+    void init() {
+        // Doom: moved and switched on and off by updateDoom(); E makes him vanish at once.
+        const sanctum::DoomStalkerConfig& c = gDoom.config();
+        gDoomTarget = libraryTargets.items().size();
+        libraryTargets.add({"Victor von Doom", {}, c.interactDistance, c.interactAngleDegrees, [] {
+                                std::printf("[Interact] Victor von Doom\n");
+                                std::fflush(stdout);
+                                gDoom.vanish();
+                            },
+                            false});
+        libraryTargets.add(sanctum::makeMagicBookSetInteractable([] {
+            // Placeholder: the book animation is owned by another teammate.
+            std::printf("[Interact] magic_book_set\n");
+            std::fflush(stdout);
+        }));
+        relicTargets.add(sanctum::makeSpellbookInteractable([] {
+            // Placeholder: the page-turn animation is owned by another teammate.
+            std::printf("[Interact] Spellbook: onInteract\n");
+            std::fflush(stdout);
         }));
     }
-    libraryTargets.add(sanctum::makeMagicBookSetInteractable([] {
-        // Placeholder: the book animation is owned by another teammate.
-        std::printf("[Interact] magic_book_set\n");
-        std::fflush(stdout);
-    }));
-    relicTargets.add(sanctum::makeSpellbookInteractable([] {
-        // Placeholder: the page-turn animation is owned by another teammate.
-        std::printf("[Interact] Spellbook: onInteract\n");
-        std::fflush(stdout);
-    }));
-    for (const sanctum::PortalWorld& world : worlds) {
-        sanctum::InteractableRegistry registry;
-        registry.add(sanctum::makeInteractable(world.returnPortal, [this, &world] {
-            pendingReturn = true;
-            begin(world.returnPortal.surface);
-        }));
-        worldTargets.push_back(std::move(registry));
+
+    [[nodiscard]] const sanctum::InteractableRegistry& targets() const {
+        return navigation.scene() == SceneId::RelicRoom ? relicTargets : libraryTargets;
+    }
+};
+
+Interactions interactions;
+
+// The player's view for the stalker: the camera in the perspective views; in the fixed views
+// (Top / Front / Side look from far outside) the player's own eyes and facing.
+sanctum::DoomView doomView() {
+    if (navigation.view() == ViewMode::Perspective) {
+        const CameraFrame cam = navigation.camera(gAspect);
+        const glm::vec3 eye = toGlm(cam.eye);
+        const glm::vec3 forward = glm::normalize(toGlm(cam.target) - eye);
+        return {cam.eye, {forward.x, forward.y, forward.z}};
+    }
+    const Vec3 p = navigation.playerPosition();
+    const float yaw = navigation.playerYawRadians();
+    return {{p.x, p.y + 1.7F, p.z}, {-std::sin(yaw), 0.0F, -std::cos(yaw)}};
+}
+
+void printDoomSpawns() {
+    const sanctum::SceneLayout& library = NavigationController::layoutFor(SceneId::Library);
+    std::printf("Doom spawn points (x, floor y, z; facing; distance from the Library spawn):\n");
+    const auto& spawns = sanctum::libraryDoomSpawns();
+    for (std::size_t i = 0; i < spawns.size(); ++i) {
+        const sanctum::DoomSpawn& d = spawns[i];
+        std::printf("  %zu %-30s (%6.2f, %.3f, %6.2f)  yaw %5.0f deg  %5.2f m\n", i, d.name, d.position.x,
+                    d.position.y, d.position.z, glm::degrees(d.yawRadians),
+                    sanctum::horizontalDistance(library.spawnPosition, d.position));
     }
 }
 
-// Starts the 0.8 s camera move from the current view to the portal surface.
-void PortalRuntime::begin(const sanctum::PortalSurface& surface) {
-    CameraFrame from = navigation.camera(gAspect);
-    if (from.orthographic) {
-        // Fixed views fly in from the player's eyes instead of from the far-away ortho camera.
-        const Vec3 p = navigation.playerPosition();
-        from.eye = {p.x, p.y + 1.65F, p.z};
-        from.target = surface.center;
-        from.orthographic = false;
-        from.verticalFieldOfViewDegrees = 60.0F;
-    }
-    transition.start(from, surface, 0.8F);
-    navigation.setCameraOverride(transition.frame());
+void initDoom() {
+    gDoom.onAppear = [](int point) {
+        const sanctum::DoomSpawn& d = sanctum::libraryDoomSpawns()[static_cast<std::size_t>(point)];
+        std::printf("[Doom] appears at point %d (%s), %.1f m away\n", point, d.name,
+                    sanctum::horizontalDistance(navigation.playerPosition(), d.position));
+        std::fflush(stdout);
+    };
+    gDoom.onSeen = [](int point) {
+        std::printf("[Scare] Doom seen at point %d\n", point);
+        std::fflush(stdout);
+        gDoomVignettePulse = gDoom.config().vignetteSeconds;
+        playSting();
+    };
+    gDoom.onVanish = [](int point) {
+        std::printf("[Doom] vanishes from point %d\n", point);
+        std::fflush(stdout);
+    };
+    doomRig.bind(models.doom, gDoom.config());
+    printDoomSpawns();
 }
 
-void PortalRuntime::update(float deltaSeconds) {
-    if (!transition.active()) return;
-    if (!transition.update(deltaSeconds)) {
-        navigation.setCameraOverride(transition.frame());
-        return;
+void updateDoom(float deltaSeconds) {
+    static SceneId lastScene = SceneId::Library;
+    const bool inLibrary = navigation.scene() == SceneId::Library && !navigation.inPortalWorld();
+    if (navigation.scene() != lastScene) {
+        gDoom.hideNow(); // leaving or entering the Library: he starts over, hidden
+        lastScene = navigation.scene();
     }
-    if (pendingReturn && usedPortal >= 0) {
-        // Back to the Relic Room, in front of the portal the player used, facing the room.
-        const sanctum::Portal& used = sanctum::relicRoomPortals()[static_cast<std::size_t>(usedPortal)];
-        navigation.leavePortalWorld(sanctum::returnPosition(used), sanctum::yawFacing(used.surface.normal));
-        activeWorld = -1;
-    } else if (!pendingReturn && pendingWorld >= 0) {
-        navigation.enterPortalWorld(worlds[static_cast<std::size_t>(pendingWorld)].layout);
-        activeWorld = pendingWorld;
-        usedPortal = pendingWorld;
+    gDoomVignettePulse = std::max(gDoomVignettePulse - deltaSeconds, 0.0F);
+    if (inLibrary) {
+        gDoom.update(deltaSeconds, navigation.playerPosition(), doomView());
     }
-    pendingWorld = -1;
-    pendingReturn = false;
+    const sanctum::DoomStalkerConfig& c = gDoom.config();
+    const bool present = inLibrary && gDoom.visible();
+    const Vec3 at = gDoom.position();
+
+    // Collision and E move with him and exist only while he is there.
+    navigation.setMovingObstacle(present ? std::optional<sanctum::BlockedCircle>({at, c.blockRadius}) : std::nullopt,
+                                 SceneId::Library);
+    interactions.libraryTargets.place(gDoomTarget, at, present && gDoom.state() != sanctum::DoomState::Vanishing);
+
+    // Placement (he faces +Z in the model: yaw + pi turns that into the stalker's facing),
+    // then the halo above and in front of his palm.
+    gDoomFrame.visibility = present ? gDoom.visibility() : 0.0F;
+    gDoomFrame.flare = present ? gDoom.haloFlare() : 0.0F;
+    const float yaw = gDoom.yawRadians();
+    gDoomFrame.placement = models.doom.loaded ? standModel(models.doom, toGlm(at), c.height, yaw + pi) : glm::mat4(1.0F);
+    const glm::vec3 forward(-std::sin(yaw), 0.0F, -std::cos(yaw));
+    gDoomFrame.halo = glm::vec3(gDoomFrame.placement * glm::vec4(doomRig.palm, 1.0F)) +
+                      glm::vec3(0.0F, c.haloAbovePalm, 0.0F) + forward * c.haloInFrontOfPalm;
+
+    const float flicker = 1.0F + c.lightFlicker * (0.6F * std::sin(17.0F * gTime) + 0.4F * std::sin(31.0F * gTime + 1.1F));
+    const glm::vec3 color(c.haloColor[0], c.haloColor[1], c.haloColor[2]);
+    gDoomHaloLight.position = gDoomFrame.halo;
+    gDoomHaloLight.color = sanctum::displayToLinear(color) * c.lightIntensity * gDoomFrame.flare * flicker;
+    gDoomHaloLight.attenuation = {c.lightAttenuation[0], c.lightAttenuation[1], c.lightAttenuation[2]};
 }
+
+// Doom (dissolving while he fades in or out) and the solid halo sphere in his hand. Leaves the
+// static model program bound.
+void drawDoom(const FrameData& frame) {
+    if (gDoomFrame.visibility <= 0.0F && gDoomFrame.flare <= 0.0F) return;
+    const sanctum::DoomStalkerConfig& c = gDoom.config();
+    if (models.doom.loaded && gDoomFrame.visibility > 0.0F) {
+        ModelStyle style;
+        style.dissolve = 1.0F - gDoomFrame.visibility;
+        style.dissolveEdge = sanctum::displayToLinear(glm::vec3(c.dissolveEdgeColor[0], c.dissolveEdgeColor[1],
+                                                                c.dissolveEdgeColor[2])) * c.dissolveEdgeEmissive;
+        if (doomRig.posed) {
+            models.beginSkinned(frame, doomRig.animator.boneMatrices(), doomRig.animator.boneCount());
+            models.draw(models.doom, gDoomFrame.placement, ModelPass::Opaque, style);
+            models.endSkinned();
+        } else {
+            models.begin(frame);
+            models.draw(models.doom, gDoomFrame.placement, ModelPass::Opaque, style);
+        }
+    }
+    const glm::vec3 halo(c.haloColor[0], c.haloColor[1], c.haloColor[2]);
+    renderer.begin(frame);
+    renderer.ball(gDoomFrame.halo, c.haloRadius * std::min(gDoomFrame.flare, 1.0F),
+                  {sanctum::displayToLinear(halo), 0.3F, c.haloEmissive * gDoomFrame.flare});
+    models.begin(frame);
+}
+
+// The halo's additive glow quad, turned to face the camera, pulsing and slowly rotating.
+struct DoomGlow {
+    GLuint program{};
+    GLint uCenter{-1}, uRight{-1}, uUp{-1}, uView{-1}, uProj{-1}, uColor{-1}, uIntensity{-1}, uExposure{-1};
+
+    void init() {
+        program = linkProgram(glowVertexShader, glowFragmentShader);
+        auto loc = [this](const char* name) { return glGetUniformLocation(program, name); };
+        uCenter = loc("uCenter");
+        uRight = loc("uRight");
+        uUp = loc("uUp");
+        uView = loc("uView");
+        uProj = loc("uProj");
+        uColor = loc("uColor");
+        uIntensity = loc("uIntensity");
+        uExposure = loc("uExposure");
+    }
+
+    void draw(const FrameData& frame, const Mesh& quad) const {
+        if (gDoomFrame.flare <= 0.0F) return;
+        const sanctum::DoomStalkerConfig& c = gDoom.config();
+        // Camera right and up are the first two rows of the view matrix.
+        const glm::vec3 right(frame.view[0][0], frame.view[1][0], frame.view[2][0]);
+        const glm::vec3 up(frame.view[0][1], frame.view[1][1], frame.view[2][1]);
+        const float spin = glm::radians(c.glowSpinDegreesPerSecond) * gTime;
+        const float size = c.glowSize * (1.0F + c.pulseAmount * std::sin(glm::two_pi<float>() * c.pulseHz * gTime)) *
+                           std::min(gDoomFrame.flare, 1.0F);
+        const glm::vec3 r = (std::cos(spin) * right + std::sin(spin) * up) * size;
+        const glm::vec3 u = (-std::sin(spin) * right + std::cos(spin) * up) * size;
+        glUseProgram(program);
+        glUniform3fv(uCenter, 1, glm::value_ptr(gDoomFrame.halo));
+        glUniform3fv(uRight, 1, glm::value_ptr(r));
+        glUniform3fv(uUp, 1, glm::value_ptr(u));
+        glUniformMatrix4fv(uView, 1, GL_FALSE, glm::value_ptr(frame.view));
+        glUniformMatrix4fv(uProj, 1, GL_FALSE, glm::value_ptr(frame.proj));
+        glUniform3fv(uColor, 1, glm::value_ptr(sanctum::displayToLinear(glm::vec3(c.haloColor[0], c.haloColor[1], c.haloColor[2]))));
+        glUniform1f(uIntensity, c.glowIntensity * gDoomFrame.flare);
+        glUniform1f(uExposure, gExposure);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+        glBindVertexArray(quad.vao);
+        glDrawElements(GL_TRIANGLES, quad.indexCount, GL_UNSIGNED_INT, nullptr);
+        EffectsRenderer::endAdditive();
+    }
+};
+
+DoomGlow doomGlow;
+
+// ---------------------------------------------------------------------------
+// E interaction
+// ---------------------------------------------------------------------------
+
 
 void onInteractKey() {
-    if (portals.transition.active() || navigation.hasCameraOverride()) return;
-    if (const sanctum::InteractableRegistry* targets = portals.targets()) {
-        targets->interact(navigation.playerPosition(), navigation.playerYawRadians());
-    }
-}
-
-// Placeholder world: tinted box room, a simple stone frame around the return portal.
-void drawPortalWorld(const sanctum::PortalWorld& world, const sanctum::RoomCutaway& cut) {
-    const glm::vec3 tint = toGlm(world.tint);
-    drawRoomShell(world.layout, cut, glm::mix(glm::vec3(1.0F), tint, 0.6F));
-    const sanctum::PortalSurface& s = world.returnPortal.surface;
-    const Material frame{srgb(120, 112, 128), 0.85F};
-    const float halfW = s.width * 0.5F + 0.2F;
-    const float top = s.center.y + s.height * 0.5F;
-    for (float side : {-1.0F, 1.0F}) {
-        renderer.box({s.center.x + side * halfW, top * 0.5F, s.center.z}, {0.2F, top * 0.5F, 0.25F}, frame);
-    }
-    renderer.box({s.center.x, top + 0.2F, s.center.z}, {halfW + 0.2F, 0.2F, 0.25F}, frame);
+    if (navigation.hasCameraOverride()) return;
+    interactions.targets().interact(navigation.playerPosition(), navigation.playerYawRadians());
 }
 
 // The player's walk/idle drive, updated once per frame from the player's actual movement.
@@ -1710,7 +2078,7 @@ struct PlayerMotion {
         float speed = 0.0F;
         if (hasLast && deltaSeconds > 0.0F) {
             speed = glm::length(glm::vec2(p.x - lastPosition.x, p.z - lastPosition.z)) / deltaSeconds;
-            // Scene switches and portal trips teleport the player: not walking.
+            // Scene switches teleport the player: not walking.
             if (speed > 20.0F) speed = 0.0F;
         }
         lastPosition = p;
@@ -1913,7 +2281,7 @@ void buildHud(int width, int height) {
 
     // Room buttons.
     for (const SceneButton& button : sceneButtons(width)) {
-        const bool selected = navigation.scene() == button.scene && !navigation.inPortalWorld();
+        const bool selected = navigation.scene() == button.scene;
         hud.quad(button.bounds.x, button.bounds.y, button.bounds.x + button.bounds.width,
                  button.bounds.y + button.bounds.height,
                  selected ? hudColor(85, 49, 126) : hudColor(34, 28, 47));
@@ -1927,10 +2295,9 @@ void buildHud(int width, int height) {
     viewOverlay.draw(canvas, static_cast<float>(width), navigation.view());
 
     const char* sceneText =
-        portals.activeWorld >= 0 ? portals.worlds[static_cast<std::size_t>(portals.activeWorld)].label.c_str()
-        : navigation.scene() == SceneId::Library
+        navigation.scene() == SceneId::Library
             ? "LIBRARY  |  gothic hall, galleries, bookcases, reading table, magic books"
-            : "RELIC ROOM  |  gothic rotunda, four portals, clerestory windows, spellbook";
+            : "RELIC ROOM  |  gothic rotunda, four location pictures, clerestory windows, spellbook";
     hud.text(sceneText, 46.0F, 88.0F, hudColor(218, 203, 236), 2.0F);
 
     // Viewport frame and, in first person, a centre crosshair.
@@ -1946,14 +2313,14 @@ void buildHud(int width, int height) {
         hud.quad(cx - 1.0F, cy - 9.0F, cx + 1.0F, cy + 9.0F, cross);
     }
 
-    // Interaction prompt for the closest valid target (portal or object).
-    if (const sanctum::InteractableRegistry* targets = portals.targets();
-        targets && !portals.transition.active()) {
-        const int target = targets->findTarget(navigation.playerPosition(), navigation.playerYawRadians());
+    // Interaction prompt for the closest valid target.
+    if (!navigation.hasCameraOverride()) {
+        const sanctum::InteractableRegistry& targets = interactions.targets();
+        const int target = targets.findTarget(navigation.playerPosition(), navigation.playerYawRadians());
         if (target >= 0) {
             char prompt[96]{};
             std::snprintf(prompt, sizeof(prompt), "[E]  %s",
-                          targets->items()[static_cast<std::size_t>(target)].name.c_str());
+                          targets.items()[static_cast<std::size_t>(target)].name.c_str());
             const float promptX = frame.x + (frame.width - HudRenderer::textWidth(prompt, 2.4F)) * 0.5F;
             hud.text(prompt, promptX, frame.y + frame.height - 48.0F, hudColor(255, 236, 170), 2.4F);
         }
@@ -2031,29 +2398,11 @@ void renderFrame(GLFWwindow* window) {
     const CameraFrame camera = navigation.camera(aspect);
     const sanctum::RoomCutaway cut = navigation.cutaway();
     const sanctum::SceneLayout& layout = navigation.sceneLayout();
-    const bool inWorld = portals.activeWorld >= 0;
-    const bool library = !inWorld && navigation.scene() == SceneId::Library;
+    const bool library = navigation.scene() == SceneId::Library;
     const bool showPlayer = !(navigation.view() == ViewMode::Perspective &&
                               navigation.perspectiveStyle() == sanctum::PerspectiveStyle::FirstPerson);
 
-    if (inWorld) {
-        // Placeholder portal world: floor, tinted walls, one light, the return portal.
-        const sanctum::PortalWorld& world = portals.worlds[static_cast<std::size_t>(portals.activeWorld)];
-        static std::array<PointLight, 2> worldLights{};
-        worldLights[0] = {toGlm(world.lightPosition), toGlm(world.lightColor)};
-        const sanctum::PortalSurface& s = world.returnPortal.surface;
-        worldLights[1] = {toGlm(s.center) + toGlm(s.normal) * 0.8F,
-                          toGlm(world.returnPortal.color) * (2.0F + 0.9F * std::sin(gTime * 2.2F))};
-        const FrameData frame = makeFrame(camera, aspect, worldLights, toGlm(world.tint) * 0.15F,
-                                          glm::vec3(0.07F, 0.06F, 0.09F));
-        floorRenderer.draw(2 + static_cast<std::size_t>(portals.activeWorld), frame);
-        renderer.begin(frame);
-        drawPortalWorld(world, cut);
-        if (showPlayer) drawPlayer(frame);
-        effects.beginPortals(frame);
-        effects.portal(world.returnPortal, 0.0F);
-        EffectsRenderer::endPortals();
-    } else if (library) {
+    if (library) {
         // Horror lighting (LibraryLighting.hpp): near-black ambient and fog, four flickering
         // candles, one moon beam, a spotlight on the reading desk, the green entrance light.
         FrameData frame = makeFrame(camera, aspect, libraryLights(), glm::vec3(0.0F), glm::vec3(0.0F));
@@ -2067,6 +2416,7 @@ void renderFrame(GLFWwindow* window) {
         // without writing depth, so they never hide each other.
         models.begin(frame);
         drawRoomModels(true, layout, cut, ModelPass::Opaque);
+        drawDoom(frame);
         glEnable(GL_BLEND);
         glDepthMask(GL_FALSE);
         drawRoomModels(true, layout, cut, ModelPass::Blend);
@@ -2074,23 +2424,26 @@ void renderFrame(GLFWwindow* window) {
         glDisable(GL_BLEND);
         // The mist lies in the door bay, which the Side view cuts away.
         if (!cut.hideRightWall) effects.entranceMist(frame);
+        doomGlow.draw(frame, effects.quad);
     } else {
-        // Relic Room: moonlight falls in through the clerestory windows, direction (0.35, -1, -0.15).
-        FrameData frame = makeFrame(camera, aspect, relicRoomLights(),
-                                    glm::vec3(0.20F, 0.22F, 0.36F), glm::vec3(0.07F, 0.065F, 0.095F));
-        frame.sunDir = glm::normalize(-glm::vec3(0.35F, -1.0F, -0.15F));
+        // Horror lighting (RelicRoomLighting.hpp): near-black ambient and fog, moonlight in
+        // strips through the east clerestory windows, four flickering candles, a narrow
+        // spotlight on the pedestal; the location pictures glow faintly.
+        FrameData frame = makeFrame(camera, aspect, relicRoomLights(), glm::vec3(0.0F), glm::vec3(0.0F));
+        applyRelicRoomLighting(frame, camera.orthographic);
         floorRenderer.draw(1, frame);
 
         renderer.begin(frame);
         // Floor slab under the textured floor, for thickness in the edge-on views.
         renderer.box({0.0F, -0.06F, 0.0F}, {layout.maxX, 0.05F, layout.maxZ}, {srgb(53, 43, 61), 0.9F});
-        drawRelicRoomStandIns();
+        drawRelicRoomCandles();
         if (showPlayer) drawPlayer(frame);
 
         models.begin(frame);
         models.drawRoomMesh(relicShell.stone, cut);
         drawRoomModels(false, layout, cut, ModelPass::Opaque);
         effects.drawSky(relicShell.sky, frame, cut);
+        pictures.draw(frame, effects.quad);
 
         glEnable(GL_BLEND);
         glDepthMask(GL_FALSE);
@@ -2098,13 +2451,6 @@ void renderFrame(GLFWwindow* window) {
         drawRoomModels(false, layout, cut, ModelPass::Blend);
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
-
-        effects.beginPortals(frame);
-        const auto& relicPortals = sanctum::relicRoomPortals();
-        for (std::size_t i = 0; i < relicPortals.size(); ++i) {
-            effects.portal(relicPortals[i], static_cast<float>(i) * 1.3F);
-        }
-        EffectsRenderer::endPortals();
     }
 
     // 2D HUD over the whole window.
@@ -2174,6 +2520,19 @@ void onKey(GLFWwindow* window, int key, int /*scancode*/, int action, int /*mods
     case GLFW_KEY_TAB: tap(sanctum::Key::ToggleScene); break;
     case GLFW_KEY_N: tap(sanctum::Key::ReturnToNavigation); break;
     case GLFW_KEY_E: onInteractKey(); break;
+    case GLFW_KEY_F7: // debug: Doom appears now
+        if (navigation.scene() != SceneId::Library || navigation.inPortalWorld()) {
+            std::printf("[Doom] F7: he only haunts the Library\n");
+        } else if (!gDoom.forceAppear(navigation.playerPosition(), doomView())) {
+            std::printf("[Doom] F7: the stalker is off (F8)\n");
+        }
+        std::fflush(stdout);
+        break;
+    case GLFW_KEY_F8: // debug: stalker on / off
+        gDoom.setEnabled(!gDoom.enabled());
+        std::printf("[Doom] stalker %s\n", gDoom.enabled() ? "on" : "off");
+        std::fflush(stdout);
+        break;
     case GLFW_KEY_LEFT_BRACKET:
     case GLFW_KEY_RIGHT_BRACKET:
         gExposure = std::clamp(gExposure * (key == GLFW_KEY_RIGHT_BRACKET ? 1.15F : 1.0F / 1.15F), 0.1F, 10.0F);
@@ -2344,14 +2703,17 @@ int main(int argc, char* argv[]) {
     glfwSetWindowRefreshCallback(window, onWindowRefresh);
 
     glEnable(GL_MULTISAMPLE);
-    portals.init();                     // portal worlds + interactables (no GL)
+    interactions.init();                // E targets of both rooms (no GL)
     renderer.init();
-    floorRenderer.init(portals.worlds); // loads the floor textures once, builds one quad per room
+    floorRenderer.init();               // loads the floor textures once, builds one quad per room
     models.init();                      // loads the models in assets/models with Assimp
     playerRig.bind(models.player);      // procedural walk/idle on the player's Bip001 skeleton
     checkLibraryTablePlacement();       // the book set must rest on the reading table
     relicShell.build();                 // Relic Room walls, niches, windows, arches
-    effects.init();                     // portal swirl and night-sky shaders
+    effects.init();                     // night-sky and entrance-mist shaders
+    doomGlow.init();                    // Doom's halo glow shader
+    initDoom();                         // Doom's raised-arm pose, events, spawn list
+    pictures.init();                    // location pictures (or "location N" placeholders)
     hud.init();
     std::fflush(stdout);
     gRendererReady = true;
@@ -2362,12 +2724,12 @@ int main(int argc, char* argv[]) {
         const double now = glfwGetTime();
         const auto deltaSeconds = static_cast<float>(now - previous);
         previous = now;
-        // Movement, camera smoothing, portal moves and animation all use elapsed time.
+        // Movement, camera smoothing and animation all use elapsed time.
         navigation.update(deltaSeconds);
-        portals.update(std::min(deltaSeconds, 0.1F));
         gTime += std::min(deltaSeconds, 0.1F);
         playerMotion.update(std::min(deltaSeconds, 0.1F));
         playerRig.pose(playerMotion.walk, playerMotion.phase, gTime);
+        updateDoom(std::min(deltaSeconds, 0.1F));
         renderFrame(window);
         glfwSwapBuffers(window);
     }

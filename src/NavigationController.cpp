@@ -75,7 +75,8 @@ return SceneLayout{
 }
 
 // The Relic Room is 24 m x 30 m and 9 m tall (inner wall faces at the extents).
-// Blocked circles: the central pedestal, then the nine columns of the gothic rotunda
+// Blocked circles: the central pedestal, the nine columns of the gothic rotunda, then the
+// standalone stone column by the entrance path. Rotunda notes:
 // (model scaled to 6 m, turned 20 degrees so a gap faces the spawn point). Column centres
 // were measured from the model's vertices at floor level; their plinths are 0.68 m wide.
 SceneLayout makeRelicRoomLayout() {
@@ -99,6 +100,7 @@ return SceneLayout{
         {{-3.32F, 0.0F, -3.88F}, 0.7F},
         {{-0.12F, 0.0F, -5.08F}, 0.7F},
         {{3.07F, 0.0F, -3.97F}, 0.7F},
+        {{4.5F, 0.0F, 11.0F}, 1.2F},   // stone column (relicColumnPosition()), 1.53 m square base
     }
 };
 }
@@ -488,6 +490,11 @@ void NavigationController::leavePortalWorld(Vec3 position, float yawRadians) {
     snapThirdPersonEye();
 }
 
+void NavigationController::setMovingObstacle(std::optional<BlockedCircle> circle, SceneId scene) {
+    movingObstacle_ = circle;
+    movingObstacleScene_ = scene;
+}
+
 void NavigationController::setCameraOverride(std::optional<CameraFrame> camera) {
     // Supplying a frame enables a cutaway; nullopt removes the temporary camera.
     cameraOverride_ = camera;
@@ -606,7 +613,7 @@ bool NavigationController::clampPlayerToScene() {
     playerPosition_.x = safeClamp(playerPosition_.x, layout.walkMinX, layout.walkMaxX);
     playerPosition_.z = safeClamp(playerPosition_.z, layout.walkMinZ, layout.walkMaxZ);
 
-    for (const BlockedCircle& circle : layout.blockedCircles) {
+    const auto pushOutOf = [&](const BlockedCircle& circle) {
         const float dx = playerPosition_.x - circle.center.x;
         const float dz = playerPosition_.z - circle.center.z;
         const float distSq = dx * dx + dz * dz;
@@ -622,6 +629,12 @@ bool NavigationController::clampPlayerToScene() {
             playerPosition_.x = safeClamp(playerPosition_.x, layout.walkMinX, layout.walkMaxX);
             playerPosition_.z = safeClamp(playerPosition_.z, layout.walkMinZ, layout.walkMaxZ);
         }
+    };
+    for (const BlockedCircle& circle : layout.blockedCircles) {
+        pushOutOf(circle);
+    }
+    if (movingObstacle_ && !portalWorldLayout_ && movingObstacleScene_ == scene_) {
+        pushOutOf(*movingObstacle_);
     }
 
     for (const BlockedBox& box : layout.blockedBoxes) {

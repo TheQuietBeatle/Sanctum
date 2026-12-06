@@ -185,6 +185,12 @@ public:
     // Optional camera shake (e.g. horror mode), applied on top of any active camera.
     void setCameraShake(Vec3 offset, float rollRadians);
 
+    // One moving round obstacle (a character that comes and goes) in `scene`, on top of the
+    // layout's own; nullopt removes it. The player is pushed out of it as from a blocked circle,
+    // on the next move. It never applies in another scene or in a temporary room.
+    void setMovingObstacle(std::optional<BlockedCircle> circle, SceneId scene);
+    [[nodiscard]] const std::optional<BlockedCircle>& movingObstacle() const { return movingObstacle_; }
+
     // Read-only state getters are used by the renderer and HUD.
     [[nodiscard]] SceneId scene() const { return scene_; }
     [[nodiscard]] ViewMode view() const { return view_; }
@@ -236,6 +242,8 @@ private:
     std::array<bool, keyCount> keysDown_{}; // Held-key state makes movement continuous.
     std::optional<CameraFrame> cameraOverride_; // Temporary close-up or scripted camera.
     std::optional<SceneLayout> portalWorldLayout_; // Set while the player is in a portal world.
+    std::optional<BlockedCircle> movingObstacle_;  // See setMovingObstacle().
+    SceneId movingObstacleScene_{SceneId::Library};
 };
 
 } // namespace sanctum

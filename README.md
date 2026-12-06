@@ -21,22 +21,56 @@ placed by their measured bounding boxes:
   from the models (see
   `makeLibraryLayout()` in `src/NavigationController.cpp`). The Top, Front and Side views
   cut the hall open with a plane (ceiling, +Z wall, +X wall). The player starts by the east
-  door, facing west. Library models are listed in `libraryModels()` (`src/PortalScene.cpp`):
-  3 unique models placed (hall, wooden table, magic book set), none shared with the Relic
-  Room; the medieval window is reserved but not placed (the hall has its own windows), and
-  nothing is missing.
+  door, facing west. Library models are listed in `libraryModels()` (`src/SceneModels.cpp`):
+  5 unique models placed (hall, wooden table, magic book set, wall torch, wooden dome canopy)
+  plus Victor von Doom (drawn by the stalker, below), so 6 in all, none shared with the Relic
+  Room; the medieval window is reserved but not placed (the hall has its own windows). The
+  wall torch hangs on the west middle pier at about 2 m (its flickering candle light sits on
+  the flame); the carved wooden caisson ceiling scan hangs as a 5 m canopy over the reading
+  table, its underside at 3.2 m (hidden in the Top view), simplified to 126k triangles by
+  gltfpack (`scene_simplified.gltf`; the original is kept), with the table spotlight hung
+  just under it.
+  **Victor von Doom stalks the Library** (`DoomStalker`, `include/sanctum/DoomStalker.hpp`):
+  hidden for 20-45 s, he fades in (a dissolve with a green edge, 0.6 s) at one of 8 hand-picked
+  spawn points (`libraryDoomSpawns()`, printed at startup) that is 5-14 m away, out of the
+  player's view (dot(camera forward, to him) < 0.3) and not his last one; he turns to face the
+  player and holds up a green halo in his right hand (an emissive sphere, a pulsing, rotating
+  additive glow and a flickering green point light that lights him and the shelves around
+  him); he vanishes (halo flare, then fade, 0.4 s) when stared at for 1.5 s, approached within
+  3 m, after 8 s, or with E. The first time he is in view in an appearance logs
+  `[Scare] Doom seen at point N` and calls `playSting()` (an empty hook for sound); the demo
+  has no screen vignette yet, so the green vignette pulse is only a timer
+  (`gDoomVignettePulse`). His blocked circle (r 0.87) and E target exist only while he is
+  there. F7 makes him appear now, F8 turns him on and off. Every timing, distance and colour
+  is in `DoomStalkerConfig`.
   Lighting is dark and horror-like, and every value lives in one `LibraryLighting` struct
   (`src/LibraryLighting.hpp`, mutable at run time as `gLibraryLighting` for horror mode):
   near-black ambient and exponential fog, four flickering candles (reading table, candelabra
-  by the west apse column, two pier sconces), one masked moon beam across the nave, a 12/18
+  by the west apse column, the entrance pier sconce, the wall torch), one masked moon beam across the nave, a 12/18
   degree spotlight on the book set, and a pulsing green `entranceLight` at the east door
   with an emissive doorframe rim and floor mist. Colours there are display sRGB values,
   converted to linear for lighting. Fog is off in the fixed (orthographic) views.
 - **Relic Room** (24 m x 30 m, 9 m tall): stone walls built in code (`src/RoomBuilder.cpp`)
   with burial niches, clerestory windows onto a night sky and an entrance recess; a gothic
-  rotunda around the relic pedestal and spell circle; four portals to placeholder worlds;
-  a flying spellbook. Models that are not on disk yet are drawn as magenta stand-ins
-  (see `relicRoomModels()` in `src/PortalScene.cpp`).
+  rotunda around the pedestal and spell circle; a flying spellbook; four picture frames on
+  the long walls (the downloaded pillar gateway and three stone arches built in code), each
+  showing a photo of another place, like a window of the Sanctum onto another city. The
+  photos are `assets/textures/locations/location1.jpg` .. `location4.jpg`: dropping a file
+  there is all it takes (it is read from the source tree on the next run, no rebuild or code
+  change); a missing one shows a dark grey "location N" placeholder. Each photo is fitted
+  inside its opening without stretching (black letterbox), lit like any surface plus a faint
+  glow of its own (emissive 0.35, still fogged), with a very slow 0.002 UV shimmer
+  (`relicRoomPictures()` and `fitPicture()` in `src/SceneModels.cpp`). Only real downloaded
+  models are placed: `relicRoomModels()` lists 5 (pillar frame, spell circle, rotunda,
+  spellbook, and a 3 m stone column by the entrance path, blocked with r 1.2).
+  Lighting matches the Library's horror mood, with every value in one `RelicRoomLighting`
+  struct (`src/RelicRoomLighting.hpp`, mutable at run time as `gRelicRoomLighting`): ambient
+  0.008, fog (0.01, 0.01, 0.015) with exponential density 0.07, pale moonlight (0.45, 0.55,
+  0.9) x 0.25 through the four east clerestory windows only (strips on the floor and the
+  window reveals), four warm flickering candles (1.0, 0.55, 0.2; attenuation 1.0 / 0.7 /
+  1.8) in the west niche, by the stone column spot, by the Location 4 frame and by the
+  spellbook, and a 12/18 degree spotlight down onto the pedestal, the brightest spot in the
+  room. Same gamma and `[` / `]` exposure as the Library; fog is off in the fixed views.
 
 Model textures larger than 2048 px are halved at load time to save GPU memory.
 The player is Doctor Strange (`assets/models/doctor_strangetexturedrigged`, rigged glTF,
@@ -52,7 +86,7 @@ shoulders twisting +-4 degrees against each other) and, when standing, slow brea
 +-1.5 degrees at 0.25 Hz); arms hang 10 degrees closer to the body than the A-pose. The lowest
 heel or toe is kept on the floor, which gives the walk bounce (up to about 7 cm, twice per
 stride). Each limb's rotation axis is worked out from its rest orientation. He is not one of
-the scene models (`playerModelPath` in `PortalScene.hpp`).
+the scene models (`playerModelPath` in `SceneModels.hpp`).
 The Library candle props and the Relic Room furniture are still simple boxes and spheres.
 
 Dependencies: GLFW 3.4, GLM 1.0.1 and Assimp 5.4.3 (OBJ, FBX and glTF importers only)
@@ -69,8 +103,9 @@ Configure with `-DSANCTUM_BUILD_DEMO=OFF` to build only the library and tests.
 | Scroll wheel | Zoom third-person camera distance (2.0–5.0 m) |
 | 1 / 2 / 3 / 4 or F1 / F2 / F3 / F4 | Top / Front / Side / Perspective |
 | 4, F4, or Perspective button | Enter Perspective; activate again to toggle first-/third-person |
-| Tab or room buttons | Switch between Library and Relic Room (not available inside a portal world) |
-| E | Interact with the closest target in range and in view: enter a portal, use the return portal, or touch the spellbook |
+| Tab or room buttons | Switch between Library and Relic Room |
+| E | Interact with the closest target in range and in view (the spellbook, the magic book set, Victor von Doom) |
+| F7 / F8 | Debug: Doom appears now / the Doom stalker on or off (Library) |
 | N | Return to normal third-person navigation; Esc closes the demo |
 | [ and ] | Lower / raise exposure (default 1.00, shown in the status line) |
 

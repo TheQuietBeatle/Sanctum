@@ -1,12 +1,14 @@
 #include "sanctum/NavigationController.hpp"
-#include "sanctum/Portal.hpp"
-#include "sanctum/PortalScene.hpp"
+#include "sanctum/DoomStalker.hpp"
+#include "sanctum/Interactable.hpp"
+#include "sanctum/SceneModels.hpp"
 #include "sanctum/ViewOverlay.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -54,7 +56,7 @@ void stepMovement(sanctum::NavigationController& navigation, sanctum::Key key,
 }
 
 // An empty 28 m x 32 m room with the spawn at the origin facing -Z. Generic movement and
-// camera tests run in it (entered like a portal world) so they do not depend on the
+// camera tests run in it (entered as a temporary room) so they do not depend on the
 // Library's spawn point, piers and desk.
 sanctum::SceneLayout openTestRoom() {
     return sanctum::SceneLayout{
@@ -359,24 +361,30 @@ void relicRoomLayoutMatchesSpec() {
     expect(!room.blockedCircles.empty() && close(room.blockedCircles[0].center.x, 0.0F) &&
                close(room.blockedCircles[0].center.z, 0.0F) && close(room.blockedCircles[0].radius, 1.0F),
            "the first blocked circle should be the pedestal: radius 1.0 at (0, 0)");
-    expect(room.blockedCircles.size() == 10, "pedestal + nine rotunda columns should be blocked");
+    expect(room.blockedCircles.size() == 11, "pedestal, nine rotunda columns and the stone column should be blocked");
+    const sanctum::BlockedCircle& column = room.blockedCircles.back();
+    expect(close(column.center.x, sanctum::relicColumnPosition().x) &&
+               close(column.center.z, sanctum::relicColumnPosition().z) && close(column.radius, 1.2F),
+           "the stone column should be blocked with r 1.2 at its table position (4.5, 11)");
 
-    // No column may block a portal approach, the spellbook or the spawn point.
+    // No column may block the view spot in front of a picture, the spellbook or the spawn point.
     auto blocked = [&](float x, float z) {
         for (const sanctum::BlockedCircle& c : room.blockedCircles) {
             if (std::hypot(x - c.center.x, z - c.center.z) < c.radius) return true;
         }
         return false;
     };
-    for (const sanctum::Portal& portal : sanctum::relicRoomPortals()) {
-        const sanctum::Vec3 stand = sanctum::returnPosition(portal);
-        expect(!blocked(stand.x, stand.z), "a portal's approach point should not be blocked");
+    for (const sanctum::LocationPicture& picture : sanctum::relicRoomPictures()) {
+        const float x = picture.center.x + picture.normal.x * 2.0F;
+        const float z = picture.center.z + picture.normal.z * 2.0F;
+        expect(!blocked(x, z), "the spot 2 m in front of a picture should not be blocked");
+        expect(x >= room.walkMinX - 0.001F && x <= room.walkMaxX + 0.001F, "the spot in front of a picture should be walkable");
     }
     expect(!blocked(-6.0F, 7.5F), "the spellbook's approach should not be blocked");
     expect(!blocked(0.0F, 13.0F), "the spawn point should not be blocked");
 }
 
-void portalRangeAngleAndClosestTargetWork() {
+void interactableRangeAngleAndClosestTargetWork() {
     // Range and angle: 2.5 m and 35 degrees by default.
     sanctum::Interactable item{"target", {0.0F, 1.5F, -2.0F}, 2.5F, 35.0F, {}};
     const sanctum::Vec3 origin{0.0F, 0.0F, 0.0F};
@@ -389,98 +397,57 @@ void portalRangeAngleAndClosestTargetWork() {
     expect(close(sanctum::facingAngleDegrees(origin, 0.0F, {2.0F, 0.0F, 0.0F}), 90.0F),
            "a target to the side should be 90 degrees off");
 
-    // Relic Room portals use 2.5 m / 35 degrees and are reachable from the walkable area.
-    for (const sanctum::Portal& portal : sanctum::relicRoomPortals()) {
-        expect(close(portal.maxDist, 2.5F) && close(portal.maxAngleDeg, 35.0F),
-               "portals should use maxDist 2.5 m and maxAngle 35 degrees");
-        const sanctum::Interactable target = sanctum::makeInteractable(portal, {});
-        const float edgeX = portal.surface.normal.x > 0.0F ? -9.0F : 9.0F;
-        const float yawTowardPortal = sanctum::yawFacing({-portal.surface.normal.x, 0.0F, -portal.surface.normal.z});
-        expect(sanctum::canInteract(target, {edgeX, 0.0F, portal.surface.center.z}, yawTowardPortal),
-               "each portal should be usable from the walkable edge in front of it");
-        expect(!sanctum::canInteract(target, {0.0F, 0.0F, portal.surface.center.z}, yawTowardPortal),
-               "a portal should not be usable from the middle of the room");
-    }
-
     // Closest valid target wins; a nearer target outside the angle does not.
     int fired = -1;
     sanctum::InteractableRegistry registry;
-    registry.add({"portal", {0.0F, 1.5F, -2.2F}, 2.5F, 35.0F, [&] { fired = 0; }});
+    registry.add({"far", {0.0F, 1.5F, -2.2F}, 2.5F, 35.0F, [&] { fired = 0; }});
     registry.add({"object", {0.3F, 1.0F, -1.2F}, 2.5F, 40.0F, [&] { fired = 1; }});
     registry.add({"behind", {0.0F, 1.0F, 0.5F}, 2.5F, 40.0F, [&] { fired = 2; }});
-    expect(registry.findTarget(origin, 0.0F) == 1, "the closer object should win over the portal");
+    expect(registry.findTarget(origin, 0.0F) == 1, "the closer object should win over the farther one");
     expect(registry.interact(origin, 0.0F) && fired == 1, "interact should run the closest target");
     sanctum::InteractableRegistry far;
-    far.add({"portal", {0.0F, 1.5F, -2.2F}, 2.5F, 35.0F, [&] { fired = 0; }});
+    far.add({"far", {0.0F, 1.5F, -2.2F}, 2.5F, 35.0F, [&] { fired = 0; }});
     far.add({"object", {2.0F, 1.0F, -0.2F}, 2.5F, 40.0F, [&] { fired = 1; }}); // nearer but 84 deg off
     expect(far.findTarget(origin, 0.0F) == 0, "a target outside its angle should not win");
     expect(far.findTarget({0.0F, 0.0F, 9.0F}, 0.0F) == -1, "nothing in range should give -1");
 }
 
-void portalWorldsAndReturnWork() {
-    const auto& relicPortals = sanctum::relicRoomPortals();
-    expect(relicPortals.size() == 4, "the Relic Room should have four portals");
-    const sanctum::DestinationRegistry destinations = sanctum::defaultDestinations();
-    std::set<std::string> worldIds;
-    for (const sanctum::Portal& portal : relicPortals) {
-        const sanctum::SceneFactory* factory = destinations.find(portal.name);
-        expect(factory != nullptr, "every portal should have a registered destination");
-        if (!factory) continue;
-        const sanctum::PortalWorld world = (*factory)();
-        expect(world.id == portal.destination, "the factory should build the portal's destination scene");
-        expect(close(world.layout.maxX - world.layout.minX, 12.0F) &&
-                   close(world.layout.maxZ - world.layout.minZ, 12.0F),
-               "placeholder worlds should be 12 m x 12 m");
-        worldIds.insert(world.id);
+void locationPicturesReplaceThePortals() {
+    const auto& pictures = sanctum::relicRoomPictures();
+    expect(pictures.size() == 4, "the Relic Room should have four location pictures");
+    for (std::size_t i = 0; i < pictures.size(); ++i) {
+        const sanctum::LocationPicture& p = pictures[i];
+        expect(p.imagePath == "textures/locations/location" + std::to_string(i + 1) + ".jpg",
+               "picture N should load textures/locations/locationN.jpg");
+        expect(close(std::abs(p.center.x), 10.8F) && close(std::abs(p.normal.x), 1.0F) &&
+                   p.center.x * p.normal.x < 0.0F,
+               "each picture should stand 1.2 m in from a long wall, facing into the room");
+        expect(close(p.center.y, p.height * 0.5F) || !p.roundTop,
+               "an arch opening should run from the floor to the top of its semicircle");
+        expect(p.roundTop == p.frameModel.empty(), "code-built frames are round-topped arches");
     }
-    expect(worldIds.size() == 4, "the four portals should lead to four different worlds");
+    // The frames stay where the portals were: two per long wall, at z = -7 and z = 5.
+    expect(close(pictures[0].center.x, -10.8F) && close(pictures[0].center.z, -7.0F) &&
+               close(pictures[1].center.x, 10.8F) && close(pictures[1].center.z, -7.0F) &&
+               close(pictures[2].center.x, -10.8F) && close(pictures[2].center.z, 5.0F) &&
+               close(pictures[3].center.x, 10.8F) && close(pictures[3].center.z, 5.0F),
+           "the four frames should keep the old portal positions");
+    expect(sanctum::locationImagePath(3) == "textures/locations/location3.jpg", "locationImagePath should be 1-based");
 
-    // Return portal position: 2 m in front of the portal used, on the floor, inside the walk area.
-    const sanctum::Portal& westNorth = relicPortals[0];
-    const sanctum::Vec3 back = sanctum::returnPosition(westNorth);
-    expect(close(back.x, -8.8F) && close(back.y, 0.0F) && close(back.z, -7.0F),
-           "returning through Portal W-north should place the player at (-8.8, 0, -7)");
-
-    sanctum::NavigationController nav;
-    nav.selectScene(sanctum::SceneId::RelicRoom);
-    const sanctum::PortalWorld world = (*destinations.find(westNorth.name))();
-    nav.enterPortalWorld(world.layout);
-    expect(nav.inPortalWorld() && close(nav.sceneLayout().maxX, 6.0F) &&
-               close(nav.playerPosition().z, world.layout.spawnPosition.z),
-           "entering a portal world should use its layout and spawn point");
-    stepMovement(nav, sanctum::Key::W, 200);
-    expect(nav.playerPosition().z <= world.layout.walkMaxZ + 0.001F, "portal world walls should clamp movement");
-    nav.onKey(sanctum::Key::ToggleScene, true);
-    nav.onKey(sanctum::Key::ToggleScene, false);
-    expect(nav.inPortalWorld() && nav.scene() == sanctum::SceneId::RelicRoom,
-           "Tab should not leave a portal world (Tab is Library <-> Relic Room only)");
-    for (const sanctum::Portal& portal : relicPortals) {
-        nav.enterPortalWorld(world.layout);
-        const sanctum::Vec3 front = sanctum::returnPosition(portal);
-        nav.leavePortalWorld(front, sanctum::yawFacing(portal.surface.normal));
-        expect(!nav.inPortalWorld() && nav.scene() == sanctum::SceneId::RelicRoom &&
-                   close(nav.playerPosition().x, front.x) && close(nav.playerPosition().z, front.z),
-               "leaving a world should put the player in front of the portal they used");
-        const float facing = sanctum::facingAngleDegrees(nav.playerPosition(), nav.playerYawRadians(),
-                                                         {front.x + portal.surface.normal.x, 0.0F,
-                                                          front.z + portal.surface.normal.z});
-        expect(close(facing, 0.0F, 0.01F), "after returning the player should face into the room");
-    }
-
-    // The camera move takes 0.8 s of deltaTime and ends just in front of the surface.
-    sanctum::PortalTransition move;
-    sanctum::CameraFrame from;
-    from.eye = {-8.0F, 1.65F, -7.0F};
-    from.target = {-10.8F, 1.8F, -7.0F};
-    move.start(from, westNorth.surface, 0.8F);
-    bool done = false;
-    for (int i = 0; i < 7 && !done; ++i) done = move.update(0.1F);
-    expect(!done && move.active(), "the portal move should still be running after 0.7 s");
-    done = move.update(0.1F);
-    expect(done && !move.active(), "the portal move should finish after 0.8 s");
-    expect(close(move.frame().eye.x, westNorth.surface.center.x + 0.15F) &&
-               close(move.frame().eye.z, -7.0F),
-           "the portal move should end at the portal surface");
+    // Letterbox fit: never stretched, one side always fills the opening.
+    const sanctum::PictureFit wide = sanctum::fitPicture(1600.0F, 900.0F, 2.0F, 3.75F);
+    expect(close(wide.width, 1.0F) && close(wide.height, (2.0F / 3.75F) / (16.0F / 9.0F)),
+           "a 16:9 photo in a tall opening should fill the width with bars above and below");
+    const sanctum::PictureFit tall = sanctum::fitPicture(500.0F, 2000.0F, 2.0F, 3.75F);
+    expect(close(tall.height, 1.0F) && close(tall.width, 0.25F / (2.0F / 3.75F)),
+           "a very tall photo should fill the height with bars at the sides");
+    const sanctum::PictureFit exact = sanctum::fitPicture(400.0F, 750.0F, 2.0F, 3.75F);
+    expect(close(exact.width, 1.0F) && close(exact.height, 1.0F), "a photo with the opening's shape should fill it");
+    const sanctum::PictureFit bad = sanctum::fitPicture(0.0F, 100.0F, 2.0F, 3.0F);
+    expect(close(bad.width, 1.0F) && close(bad.height, 1.0F), "an invalid image size should fall back to filling");
+    // Aspect ratio is kept: covered width / covered height (in metres) equals the image's.
+    const float shownAspect = (wide.width * 2.0F) / (wide.height * 3.75F);
+    expect(close(shownAspect, 16.0F / 9.0F), "the shown image should keep its aspect ratio");
 }
 
 bool finite(sanctum::Vec3 v) {
@@ -500,26 +467,12 @@ void everySceneWorksInEveryView() {
     expect(sanctum::layoutProblem(sanctum::NavigationController::layoutFor(sanctum::SceneId::RelicRoom),
                                   "Relic Room").empty(),
            "the Relic Room layout should be valid");
-    const sanctum::DestinationRegistry destinations = sanctum::defaultDestinations();
-    for (const sanctum::Portal& portal : sanctum::relicRoomPortals()) {
-        const sanctum::PortalWorld world = (*destinations.find(portal.name))();
-        const sanctum::SceneLayout& l = world.layout;
-        expect(sanctum::layoutProblem(l, world.id).empty(), "every portal world layout should be valid");
-        expect(close(l.minX, -6.0F) && close(l.maxX, 6.0F) && close(l.minZ, -6.0F) && close(l.maxZ, 6.0F) &&
-                   close(l.height, 5.0F) && close(l.walkMinX, -5.0F) && close(l.walkMaxX, 5.0F) &&
-                   close(l.walkMinZ, -5.0F) && close(l.walkMaxZ, 5.0F),
-               "portal worlds should be x/z [-6, 6], height 5, walkable [-5, 5]");
-        const sanctum::PortalSurface& r = world.returnPortal.surface;
-        expect(l.spawnPosition.z > r.center.z && close(l.spawnPosition.x, r.center.x),
-               "portal world spawn should be in front of the return portal");
-    }
-
-    // Construct every scene, then update and query the camera in all views and both styles.
-    const sanctum::PortalWorld world = (*destinations.find("Portal W-north"))();
+    // Construct every scene (and the open test room), then update and query the camera in all
+    // views and both styles.
     for (int scene = 0; scene < 3; ++scene) {
         sanctum::NavigationController nav;
         if (scene >= 1) nav.selectScene(sanctum::SceneId::RelicRoom);
-        if (scene == 2) nav.enterPortalWorld(world.layout);
+        if (scene == 2) enterOpenTestRoom(nav);
         const sanctum::SceneLayout& layout = nav.sceneLayout();
         for (sanctum::ViewMode mode : {sanctum::ViewMode::Top, sanctum::ViewMode::Front,
                                        sanctum::ViewMode::Side, sanctum::ViewMode::Perspective,
@@ -571,11 +524,12 @@ void invalidLayoutsAndInvertedClampsAreCaught() {
 void modelTablesHaveNoRepeats() {
     std::set<std::string> relicPaths;
     for (const sanctum::ModelSlot& slot : sanctum::relicRoomModels()) {
-        if (slot.path.empty()) continue; // MISSING stand-in
+        expect(!slot.path.empty(), "the Relic Room table should hold real models only (no MISSING stand-ins)");
         expect(relicPaths.insert(slot.path).second, "a model path should appear only once in the Relic Room table");
     }
     std::set<std::string> libraryPaths;
     for (const sanctum::ModelSlot& slot : sanctum::libraryModels()) {
+        expect(!slot.path.empty(), "the Library table should hold real models only (no MISSING stand-ins)");
         expect(slot.path.empty() || relicPaths.count(slot.path) == 0,
                "no model should be used in both the Library and the Relic Room");
         expect(slot.path.empty() || libraryPaths.insert(slot.path).second,
@@ -585,14 +539,158 @@ void modelTablesHaveNoRepeats() {
     expect(relicPaths.count(sanctum::playerModelPath) == 0 && libraryPaths.count(sanctum::playerModelPath) == 0,
            "the player character model should not be a Library or Relic Room model");
     expect(close(sanctum::playerModelHeight, 1.85F), "the player character should be 1.85 m tall");
-    // Exactly one portal frame is a downloaded model; it is the table's only copy of it.
+    // Exactly one picture frame is a downloaded model; it is the table's only copy of it.
     int modelFrames = 0;
-    for (const sanctum::Portal& portal : sanctum::relicRoomPortals()) {
-        if (portal.frameModel.empty()) continue;
+    for (const sanctum::LocationPicture& picture : sanctum::relicRoomPictures()) {
+        if (picture.frameModel.empty()) continue;
         ++modelFrames;
-        expect(relicPaths.count(portal.frameModel) == 1, "a model portal frame should come from the table");
+        expect(relicPaths.count(picture.frameModel) == 1, "a model picture frame should come from the table");
     }
-    expect(modelFrames == 1, "portal 1 uses the pillar model; portals 2-4 use code-built arches");
+    expect(modelFrames == 1, "picture 1 uses the pillar model; pictures 2-4 use code-built arches");
+
+    // The four models added with the stalker: each used once, in one scene only.
+    auto count = [](const std::vector<sanctum::ModelSlot>& slots, const std::string& path) {
+        int n = 0;
+        for (const sanctum::ModelSlot& slot : slots) n += slot.path == path ? 1 : 0;
+        return n;
+    };
+    const auto& library = sanctum::libraryModels();
+    const auto& relic = sanctum::relicRoomModels();
+    expect(count(library, "models/torch/scene.gltf") == 1 && count(relic, "models/torch/scene.gltf") == 0,
+           "the torch should be used once, in the Library");
+    expect(count(library, "models/wooden_dome_from_longfusi/scene_simplified.gltf") == 1 &&
+               count(relic, "models/wooden_dome_from_longfusi/scene_simplified.gltf") == 0 &&
+               count(library, "models/wooden_dome_from_longfusi/scene.gltf") == 0,
+           "the dome canopy (simplified mesh) should be used once, in the Library");
+    expect(count(relic, "models/stone_column/scene.gltf") == 1 && count(library, "models/stone_column/scene.gltf") == 0,
+           "the stone column should be used once, in the Relic Room");
+    expect(count(library, sanctum::doomModelPath) == 0 && count(relic, sanctum::doomModelPath) == 0 &&
+               sanctum::playerModelPath != std::string(sanctum::doomModelPath),
+           "Doom is drawn by the stalker (Library only), not from a model table");
+    // The canopy's underside sits 3.2 m up, above the table; the torch flame is above its base.
+    for (const sanctum::ModelSlot& slot : library) {
+        if (slot.path == "models/wooden_dome_from_longfusi/scene_simplified.gltf") {
+            expect(slot.mode == sanctum::SizeMode::Width && close(slot.size, 5.0F) &&
+                       close(slot.position.z, sanctum::libraryDeskZ()) && close(slot.position.x, 0.0F) &&
+                       close(slot.position.y - 0.5F * 5.0F * 4.551F / 19.151F, 3.2F),
+                   "the canopy should be 5 m wide, centred over the table, its underside at 3.2 m");
+        }
+    }
+    expect(sanctum::libraryTorchFlame().y > sanctum::libraryTorchBase().y + 0.5F &&
+               std::abs(sanctum::libraryTorchFlame().y - 2.1F) < 0.2F,
+           "the torch flame should be about 2 m up");
+}
+
+// Victor von Doom: spawn points and the stalker's state machine.
+void doomStalkerWorks() {
+    const sanctum::SceneLayout& library = sanctum::NavigationController::layoutFor(sanctum::SceneId::Library);
+    const auto& spawns = sanctum::libraryDoomSpawns();
+    expect(spawns.size() >= 6 && spawns.size() <= 8, "Doom should have 6-8 spawn points");
+    for (const sanctum::DoomSpawn& s : spawns) {
+        expect(sanctum::horizontalDistance(library.spawnPosition, s.position) >= 6.0F,
+               "every Doom spawn point should be at least 6 m from the player's spawn");
+        expect(s.position.y >= 0.0F && s.position.y < 0.2F, "every Doom spawn point should be on the floor");
+        expect(s.position.x > library.minX + 0.8F && s.position.x < library.maxX - 0.8F &&
+                   s.position.z > library.minZ + 0.8F && s.position.z < library.maxZ - 0.8F,
+               "every Doom spawn point should be inside the hall");
+        // Not inside (or touching) a pier, a column or the table: his body is about 0.5 m round.
+        for (const sanctum::BlockedCircle& c : library.blockedCircles) {
+            expect(std::hypot(s.position.x - c.center.x, s.position.z - c.center.z) > c.radius - 0.35F + 0.5F,
+                   "a Doom spawn point should be clear of the apse columns");
+        }
+        for (const sanctum::BlockedBox& b : library.blockedBoxes) {
+            const float dx = std::max(std::abs(s.position.x - b.center.x) - (b.halfX - 0.35F), 0.0F);
+            const float dz = std::max(std::abs(s.position.z - b.center.z) - (b.halfZ - 0.35F), 0.0F);
+            expect(std::hypot(dx, dz) > 0.5F, "a Doom spawn point should be clear of the piers and the table");
+        }
+    }
+
+    sanctum::DoomStalkerConfig config;
+    config.seed = 1234;
+    sanctum::DoomStalker doom(config);
+    int seen = 0;
+    int lastSeen = -1;
+    doom.onSeen = [&](int point) { ++seen; lastSeen = point; };
+    expect(doom.state() == sanctum::DoomState::Hidden && doom.hiddenSecondsLeft() >= 20.0F &&
+               doom.hiddenSecondsLeft() <= 45.0F,
+           "Doom should start hidden for 20-45 s");
+
+    // The player in the middle of the hall looking north (-Z): he must appear behind or beside,
+    // 5-14 m away, out of view.
+    const sanctum::Vec3 player{0.0F, 0.0F, -5.0F};
+    const sanctum::DoomView lookNorth{{0.0F, 1.7F, -5.0F}, {0.0F, 0.0F, -1.0F}};
+    for (int i = 0; i < 46 * 60 && doom.state() == sanctum::DoomState::Hidden; ++i) doom.update(1.0F / 60.0F, player, lookNorth);
+    expect(doom.state() == sanctum::DoomState::Appearing, "Doom should appear after his hidden time");
+    const sanctum::Vec3 at = doom.position();
+    const float d = sanctum::horizontalDistance(player, at);
+    expect(d >= 5.0F && d <= 14.0F, "Doom should appear 5-14 m from the player");
+    expect(sanctum::viewDot(lookNorth, {at.x, at.y + 1.4F, at.z}) < 0.3F, "Doom should appear out of the player's view");
+    const int first = doom.spawnIndex();
+
+    // Appearing lasts 0.6 s (fading in), then he watches and turns to face the player.
+    for (int i = 0; i < 18; ++i) doom.update(1.0F / 60.0F, player, lookNorth); // 0.3 s
+    expect(doom.visibility() > 0.4F && doom.visibility() < 0.6F, "he should be half faded in after 0.3 s");
+    for (int i = 0; i < 19; ++i) doom.update(1.0F / 60.0F, player, lookNorth);
+    expect(doom.state() == sanctum::DoomState::Watching, "after 0.6 s he should be watching");
+    for (int i = 0; i < 120; ++i) doom.update(1.0F / 60.0F, player, lookNorth);
+    const float facing = std::atan2(-(player.x - at.x), -(player.z - at.z));
+    expect(std::abs(std::remainder(doom.yawRadians() - facing, 6.2831853F)) < 0.05F, "he should turn to face the player");
+    expect(seen == 0, "he has not been seen while out of view");
+
+    // Turning to look straight at him fires the scare once, and 1.5 s of staring makes him vanish.
+    const sanctum::Vec3 eye{0.0F, 1.7F, -5.0F};
+    const sanctum::Vec3 chest{at.x, at.y + 1.4F, at.z};
+    const float len = std::sqrt((chest.x - eye.x) * (chest.x - eye.x) + (chest.y - eye.y) * (chest.y - eye.y) +
+                                (chest.z - eye.z) * (chest.z - eye.z));
+    const sanctum::DoomView stare{eye, {(chest.x - eye.x) / len, (chest.y - eye.y) / len, (chest.z - eye.z) / len}};
+    for (int i = 0; i < 60; ++i) doom.update(1.0F / 60.0F, player, stare);
+    expect(seen == 1 && lastSeen == first, "the scare event should fire once, the first time he is in view");
+    expect(doom.state() == sanctum::DoomState::Watching, "one second of staring is not enough");
+    for (int i = 0; i < 40; ++i) doom.update(1.0F / 60.0F, player, stare);
+    expect(doom.state() == sanctum::DoomState::Vanishing, "1.5 s of staring should make him vanish");
+    expect(doom.haloFlare() > 1.0F, "the halo should flare as he vanishes");
+    for (int i = 0; i < 30; ++i) doom.update(1.0F / 60.0F, player, stare);
+    expect(doom.state() == sanctum::DoomState::Hidden && seen == 1, "after 0.4 s he is gone, the scare fired once");
+
+    // Never twice in a row at the same point; walking up to him (3 m) or E makes him vanish;
+    // after 8 s he leaves on his own.
+    expect(doom.forceAppear(player, lookNorth) && doom.spawnIndex() != first, "F7 should pick a different point");
+    for (int i = 0; i < 42; ++i) doom.update(1.0F / 60.0F, player, lookNorth);
+    const sanctum::Vec3 near{doom.position().x + 2.0F, 0.0F, doom.position().z};
+    doom.update(1.0F / 60.0F, near, lookNorth);
+    expect(doom.state() == sanctum::DoomState::Vanishing, "coming within 3 m should make him vanish");
+    doom.forceAppear(player, lookNorth);
+    doom.vanish();
+    expect(doom.state() == sanctum::DoomState::Vanishing, "E (vanish()) should make him vanish at once");
+    doom.forceAppear(player, lookNorth);
+    for (int i = 0; i < 9 * 60; ++i) doom.update(1.0F / 60.0F, player, lookNorth);
+    expect(doom.state() == sanctum::DoomState::Hidden, "he should leave on his own after 8 s");
+
+    doom.setEnabled(false);
+    expect(!doom.forceAppear(player, lookNorth) && doom.state() == sanctum::DoomState::Hidden,
+           "F8 off: he should not appear");
+    doom.setEnabled(true);
+
+    // His moving obstacle pushes the player out, only in the Library.
+    // The Library spawn faces -X: put him 1.2 m ahead and walk into him for 0.5 s (1.5 m).
+    sanctum::NavigationController navigation;
+    const sanctum::Vec3 start = navigation.playerPosition();
+    const sanctum::Vec3 doomAt{start.x - 1.2F, 0.0F, start.z};
+    navigation.setMovingObstacle(sanctum::BlockedCircle{doomAt, 0.87F}, sanctum::SceneId::Library);
+    stepMovement(navigation, sanctum::Key::W, 10);
+    expect(navigation.playerPosition().x < start.x - 0.2F &&
+               sanctum::horizontalDistance(navigation.playerPosition(), doomAt) >= 0.869F,
+           "the player should walk up to Doom but be kept out of his blocked circle");
+    navigation.setMovingObstacle(std::nullopt, sanctum::SceneId::Library);
+    expect(!navigation.movingObstacle().has_value(), "the obstacle should go when he vanishes");
+
+    // His E target only works while it is enabled.
+    sanctum::InteractableRegistry registry;
+    int used = 0;
+    registry.add({"Victor von Doom", {0.0F, 0.0F, -2.0F}, 2.5F, 40.0F, [&] { ++used; }, false});
+    expect(!registry.interact({0.0F, 0.0F, 0.0F}, 0.0F), "a disabled target should not be usable");
+    registry.place(0, {0.0F, 0.0F, -1.5F}, true);
+    expect(registry.interact({0.0F, 0.0F, 0.0F}, 0.0F) && used == 1, "an enabled target in range and in view should be usable");
 }
 
 void libraryHallLayoutAndObstaclesWork() {
@@ -1009,9 +1107,10 @@ int main() {
     sceneMemoryCutawayShakeAndOverrideKeysWork();
     relicRoomLimitsPedestalAndBoundaryFlagWork();
     relicRoomLayoutMatchesSpec();
-    portalRangeAngleAndClosestTargetWork();
-    portalWorldsAndReturnWork();
+    interactableRangeAngleAndClosestTargetWork();
+    locationPicturesReplaceThePortals();
     modelTablesHaveNoRepeats();
+    doomStalkerWorks();
     libraryHallLayoutAndObstaclesWork();
     everySceneWorksInEveryView();
     invalidLayoutsAndInvertedClampsAreCaught();
@@ -1024,6 +1123,6 @@ int main() {
         std::cerr << failures << " test(s) failed.\n";
         return EXIT_FAILURE;
     }
-    std::cout << "All navigation and portal tests passed.\n";
+    std::cout << "All navigation tests passed.\n";
     return EXIT_SUCCESS;
 }

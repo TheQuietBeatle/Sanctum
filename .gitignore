@@ -9,3 +9,6 @@ Debug/
 Release/
 *.user
 *.suo
+
+# Windows folder settings.
+desktop.ini

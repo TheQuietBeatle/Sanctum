@@ -34,7 +34,8 @@ void halveImage(unsigned char* data, int& w, int& h, int ch) {
 
 } // namespace
 
-GLuint loadTexture(const char* path, bool srgb, bool flipVertically, int maxSize) {
+GLuint loadTexture(const char* path, bool srgb, bool flipVertically, int maxSize, int* outWidth,
+                   int* outHeight) {
     stbi_set_flip_vertically_on_load(flipVertically ? 1 : 0);
     int w = 0;
     int h = 0;
@@ -46,6 +47,8 @@ GLuint loadTexture(const char* path, bool srgb, bool flipVertically, int maxSize
     }
     const int originalW = w;
     const int originalH = h;
+    if (outWidth) *outWidth = w;
+    if (outHeight) *outHeight = h;
     while (maxSize > 0 && (w > maxSize || h > maxSize)) {
         halveImage(data, w, h, ch);
     }

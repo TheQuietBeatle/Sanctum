@@ -11,7 +11,7 @@
 // to linear with displayToLinear() before lighting; intensities and ambient are linear.
 
 #include "sanctum/NavigationController.hpp"
-#include "sanctum/PortalScene.hpp"
+#include "sanctum/SceneModels.hpp"
 
 #include <glm/glm.hpp>
 
@@ -118,9 +118,13 @@ inline glm::vec3 bookSetCenter() {
 // Floor candelabra beside the west apse column (inside the column's blocked clearance).
 inline glm::vec3 candelabraBase() { return {-1.072F * s + 0.15F, 0.0F, 1.033F * sz - 0.62F}; }
 constexpr float candelabraHeight = 1.75F;
-// Wall sconces on piers: north-east pier (west face, near the entrance) and west row middle pier (east face).
+// Wall sconce on the north-east pier (west face, near the entrance). The west middle pier
+// holds the wall torch model instead (libraryTorchBase() / libraryTorchFlame()).
 inline glm::vec3 entranceSconce() { return {1.262F * s - 0.085F * s - 0.12F, 2.05F, -1.721F * sz}; }
-inline glm::vec3 westSconce() { return {-1.287F * s + 0.067F * s + 0.12F, 2.05F, -0.656F * sz}; }
+inline glm::vec3 torchFlame() {
+    const Vec3 f = libraryTorchFlame();
+    return {f.x, f.y, f.z};
+}
 // East door: the door leaves sit at model x = 2.19..2.22, z = -1.704..-1.222, up to y = 0.785
 // (model units over the bounding-box floor; the model stands 0.0075 units low).
 inline float doorX() { return 2.19F * s; }
@@ -144,7 +148,7 @@ inline LibraryLighting makeLibraryLighting() {
     const float t = l.moon.windowHeight / L.y;
     l.moon.windowCenter = {beamFloorCenter.x + L.x * t, beamFloorCenter.z + L.z * t};
 
-    // Candles: reading table (y = table top + 0.35), candelabra, entrance sconce, west aisle sconce.
+    // Candles: reading table (y = table top + 0.35), candelabra, entrance sconce, wall torch.
     l.candles[0].position = p::deskCandle();
     l.candles[0].intensity = 2.6F;
     l.candles[0].seed = 0.0F;
@@ -154,13 +158,13 @@ inline LibraryLighting makeLibraryLighting() {
     l.candles[2].position = p::entranceSconce() + glm::vec3(-0.12F, 0.2F, 0.0F);
     l.candles[2].intensity = 2.6F;
     l.candles[2].seed = 4.3F;
-    l.candles[3].position = p::westSconce() + glm::vec3(0.12F, 0.2F, 0.0F);
+    l.candles[3].position = p::torchFlame();
     l.candles[3].intensity = 2.6F;
     l.candles[3].seed = 5.7F;
 
-    // Spotlight from high above, down onto the magic book set on the reading table.
+    // Spotlight hung just under the canopy (underside 3.2 m), down onto the magic book set.
     l.spot.target = p::bookSetCenter();
-    l.spot.position = l.spot.target + glm::vec3(0.4F, 4.6F, 0.9F);
+    l.spot.position = {l.spot.target.x + 0.2F, libraryCanopyUnderside - 0.1F, l.spot.target.z + 0.4F};
 
     // Green light just inside the entrance, at head height, slightly into the room.
     l.entranceLight.position = {p::eastWallX() - 0.4F, 2.2F, p::doorCenterZ()};

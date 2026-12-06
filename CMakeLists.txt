@@ -5,8 +5,9 @@ project(SanctumNavigation LANGUAGES C CXX)
 add_library(sanctum_navigation
     src/NavigationController.cpp
     src/ViewOverlay.cpp
-    src/Portal.cpp
-    src/PortalScene.cpp
+    src/DoomStalker.cpp
+    src/Interactable.cpp
+    src/SceneModels.cpp
 )
 target_include_directories(sanctum_navigation PUBLIC include)
 target_compile_features(sanctum_navigation PUBLIC cxx_std_17)
@@ -72,6 +73,10 @@ if(SANCTUM_BUILD_DEMO)
     )
     target_include_directories(sanctum_navigation_demo PRIVATE src third_party/stb)
     target_link_libraries(sanctum_navigation_demo PRIVATE sanctum_navigation glad glfw glm::glm assimp::assimp)
+    # The location pictures are also looked up in the source tree, so a photo dropped into
+    # assets/textures/locations shows on the next run without a rebuild.
+    target_compile_definitions(sanctum_navigation_demo PRIVATE
+        SANCTUM_SOURCE_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
     # Copy assets/ next to the executable so every file is loaded relative to the exe.
     add_custom_command(TARGET sanctum_navigation_demo POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory

@@ -1,12 +1,9 @@
 #pragma once
 
+#include "sanctum/Interactable.hpp"
 #include "sanctum/NavigationController.hpp"
-#include "sanctum/Portal.hpp"
 
-#include <array>
-#include <cstddef>
 #include <functional>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -18,23 +15,21 @@ enum class SizeMode {
     Width   // scaled so its widest horizontal side has this width, centred on `position`
 };
 
-// One entry in a scene's model table. A model that is not on disk yet has an empty path:
-// the renderer then draws a magenta "MISSING" stand-in box of `standInSize`. When the real
-// model arrives, only its table entry changes.
+// One entry in a scene's model table: a downloaded model under assets/ and where it goes.
 struct ModelSlot {
     std::string name;
-    std::string path;          // Relative to assets/; "" = MISSING.
+    std::string path;          // Relative to assets/.
     Vec3 position{};
     float yawDegrees{};        // Turn about +Y (counter-clockwise seen from above).
     float size{1.0F};          // Target size in metres (see SizeMode).
     SizeMode mode{SizeMode::Height};
     float glow{};              // > 0: additive glow with this emissive strength.
     float spinDegreesPerSecond{};
-    Vec3 standInSize{1.0F, 1.0F, 1.0F};
     bool placed{true};         // false: reserved for this scene but not placed yet.
     bool roomShell{false};     // The room's own architecture: the fixed views cut it open
                                // (ceiling / +Z wall / +X wall) like a code-built shell.
     float stretchZ{1.0F};      // Extra scale along the model's Z after sizing (Height mode).
+    bool ceilingFeature{false}; // hidden in the Top view, like the ceiling it hangs from
 };
 
 [[nodiscard]] const std::vector<ModelSlot>& relicRoomModels();
@@ -55,6 +50,17 @@ constexpr float libraryBookSetHeight = 0.2521F;
 constexpr float libraryBookSetYawDegrees = 20.0F;
 // Where the set's footprint is centred on the tabletop (x/z), and the table top (y).
 [[nodiscard]] Vec3 libraryBookSetCenter();
+
+// Relic Room stone column (floor point; blocked circle r 1.2 in the layout).
+[[nodiscard]] Vec3 relicColumnPosition();
+// Library wall torch: bounding-box base on the west middle pier, and its flame (light) point.
+constexpr float libraryTorchHeight = 0.80F; // with its flame cards; the torch itself is 0.6 m
+[[nodiscard]] Vec3 libraryTorchBase();
+[[nodiscard]] Vec3 libraryTorchFlame();
+// Library canopy (wooden dome scan) over the reading table.
+constexpr float libraryCanopyWidth = 5.0F;
+constexpr float libraryCanopyUnderside = 3.2F;
+[[nodiscard]] Vec3 libraryCanopyCenter();
 // Model placement point: the set's base centre. Turned 20 degrees, the set's real outline
 // (measured from its vertices: 0.925 m x 0.722 m) is centred 0.0251 m towards -X and
 // 0.0218 m towards -Z of that point, so the point is shifted back by the same amount.
@@ -62,37 +68,34 @@ constexpr float libraryBookSetYawDegrees = 20.0F;
 // The book set on the reading table (2.5 m, 40 degrees; onInteract is supplied by the caller).
 [[nodiscard]] Interactable makeMagicBookSetInteractable(std::function<void()> onInteract);
 
-// The four pillar portals of the Relic Room (two per long wall).
-[[nodiscard]] const std::vector<Portal>& relicRoomPortals();
 // The open spellbook on its stone block (onInteract is supplied by the caller).
 [[nodiscard]] Interactable makeSpellbookInteractable(std::function<void()> onInteract);
 
-// A placeholder world behind a portal: a 12 m x 12 m room with one light, a tint and a
-// return portal.
-struct PortalWorld {
-    std::string id;                 // Destination scene id (matches Portal::destination).
-    std::string label;              // Shown in the HUD.
-    std::array<float, 3> tint{1.0F, 1.0F, 1.0F};
-    SceneLayout layout;
-    Vec3 lightPosition{};
-    std::array<float, 3> lightColor{1.0F, 1.0F, 1.0F};
-    Portal returnPortal;
+// A picture in one of the Relic Room's four stone frames (two per long wall): a photo of
+// another place, like a window of the Sanctum looking out to another city. The panel fills
+// the frame's opening; the image is fitted inside it without stretching (black letterbox).
+struct LocationPicture {
+    std::string name;        // "Location 1" .. "Location 4"
+    std::string frameModel;  // Model path of the frame, or "" for a stone arch built in code.
+    Vec3 center{};           // Centre of the opening (the panel lies in this plane).
+    Vec3 normal{0.0F, 0.0F, 1.0F}; // Horizontal; points into the room, where the viewer stands.
+    float width{1.0F};       // Opening width, metres.
+    float height{1.0F};      // Opening height, metres (floor to top for the arches).
+    bool roundTop{false};    // Semicircular top of radius width / 2 (the code-built arches).
+    std::string imagePath;   // Relative to assets/ (textures/locations/locationN.jpg).
 };
 
-using SceneFactory = std::function<PortalWorld()>;
+// Image file for picture `number` (1-based): "textures/locations/location<number>.jpg".
+// Dropping that file into assets/textures/locations is all it takes to show it.
+[[nodiscard]] std::string locationImagePath(int number);
+[[nodiscard]] const std::vector<LocationPicture>& relicRoomPictures();
 
-// Portal name -> factory for the scene behind it. Swapping a placeholder for a real world
-// is one line: registry.add("Portal E-north", &makeMyRealWorld);
-class DestinationRegistry {
-public:
-    void add(const std::string& portalName, SceneFactory factory);
-    [[nodiscard]] const SceneFactory* find(const std::string& portalName) const;
-    [[nodiscard]] std::size_t size() const { return factories_.size(); }
-
-private:
-    std::map<std::string, SceneFactory> factories_;
+// Part of the opening an image covers when fitted inside it without stretching: one of the
+// two is 1, the other <= 1 (the rest is the black letterbox). Invalid sizes give {1, 1}.
+struct PictureFit {
+    float width{1.0F};
+    float height{1.0F};
 };
-
-[[nodiscard]] DestinationRegistry defaultDestinations();
+[[nodiscard]] PictureFit fitPicture(float imageWidth, float imageHeight, float openingWidth, float openingHeight);
 
 } // namespace sanctum
