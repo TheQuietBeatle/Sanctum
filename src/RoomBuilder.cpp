@@ -237,6 +237,46 @@ void RoomBuilder::addArch(glm::vec3 baseCenter, glm::vec3 facing, float openingW
     }
 }
 
+void RoomBuilder::addMesh(const std::vector<glm::vec3>& positions, const std::vector<glm::vec3>& normals,
+                          const std::vector<glm::vec2>& uvs, const std::vector<unsigned>& indices) {
+    Batch& batch = batches_[static_cast<std::size_t>(material_)];
+    const auto base = static_cast<unsigned>(batch.vertices.size());
+    // Per-vertex tangent (direction of +U) and bitangent (+V), accumulated over the triangles.
+    std::vector<glm::vec3> tan(positions.size(), glm::vec3(0.0F));
+    std::vector<glm::vec3> bit(positions.size(), glm::vec3(0.0F));
+    for (std::size_t i = 0; i + 2 < indices.size(); i += 3) {
+        const unsigned a = indices[i];
+        const unsigned b = indices[i + 1];
+        const unsigned c = indices[i + 2];
+        const glm::vec3 e1 = positions[b] - positions[a];
+        const glm::vec3 e2 = positions[c] - positions[a];
+        const glm::vec2 d1 = uvs[b] - uvs[a];
+        const glm::vec2 d2 = uvs[c] - uvs[a];
+        const float det = d1.x * d2.y - d2.x * d1.y;
+        if (std::abs(det) < 1e-12F) continue;
+        const float r = 1.0F / det;
+        const glm::vec3 t = (e1 * d2.y - e2 * d1.y) * r;
+        const glm::vec3 bt = (e2 * d1.x - e1 * d2.x) * r;
+        for (unsigned v : {a, b, c}) {
+            tan[v] += t;
+            bit[v] += bt;
+        }
+    }
+    for (std::size_t v = 0; v < positions.size(); ++v) {
+        const glm::vec3 n = normals[v];
+        glm::vec3 t = tan[v] - n * glm::dot(n, tan[v]); // Gram-Schmidt against the normal
+        if (glm::dot(t, t) < 1e-12F) {
+            t = std::abs(n.x) < 0.9F ? glm::cross(n, glm::vec3(1.0F, 0.0F, 0.0F)) : glm::cross(n, glm::vec3(0.0F, 0.0F, 1.0F));
+        }
+        t = glm::normalize(t);
+        const float w = glm::dot(glm::cross(n, t), bit[v]) < 0.0F ? -1.0F : 1.0F;
+        batch.vertices.push_back({positions[v], n, uvs[v], glm::vec4(t, w)});
+    }
+    auto& out = batch.indices[static_cast<std::size_t>(part_)];
+    out.reserve(out.size() + indices.size());
+    for (unsigned i : indices) out.push_back(base + i);
+}
+
 std::size_t RoomBuilder::triangleCount(RoomMaterial material) const {
     std::size_t indices = 0;
     for (const auto& part : batches_[static_cast<std::size_t>(material)].indices) {

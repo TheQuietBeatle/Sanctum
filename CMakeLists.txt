@@ -8,6 +8,7 @@ add_library(sanctum_navigation
     src/DoomStalker.cpp
     src/Interactable.cpp
     src/SceneModels.cpp
+    src/CaveCeiling.cpp
 )
 target_include_directories(sanctum_navigation PUBLIC include)
 target_compile_features(sanctum_navigation PUBLIC cxx_std_17)

@@ -12,6 +12,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "sanctum/NavigationController.hpp"
+#include "sanctum/CaveCeiling.hpp"
 #include "sanctum/DoomStalker.hpp"
 #include "sanctum/Interactable.hpp"
 #include "sanctum/SceneModels.hpp"
@@ -1077,6 +1078,7 @@ struct ModelRenderer {
     std::vector<sanctum::Model> libraryModels; // one per libraryModels() entry (placed ones only)
     std::vector<sanctum::Model> relicModels;   // one per relicRoomModels() entry
     sanctum::ModelMaterial stone;            // tiling wall texture for the code-built shell
+    sanctum::ModelMaterial rock;             // rocktop: the Relic Room's cave ceiling
     sanctum::Model player;                   // the player character (not a scene model)
     sanctum::Model doom;                     // Victor von Doom, the Library stalker (not in a table)
 
@@ -1106,10 +1108,21 @@ struct ModelRenderer {
         // Greyscale roughness map: the shader reads roughness from the green channel.
         stone.metallicRoughnessMap = sanctum::loadTexture(assetPath("textures/walls/rock_wall_05_rough_2k.jpg").c_str(), false);
         if (stone.baseColorMap == 0) stone.baseColorMap = solidTexture(96, 88, 104, true);
+
+        // Rough rock for the Relic Room's cave ceiling (assets/textures/rocktop: diffuse, GL
+        // normal and roughness maps; no height map, so the ceiling is displaced with noise).
+        rock.baseColorMap = sanctum::loadTexture(assetPath("textures/rocktop/marble_rock_03_diff_2k.jpg").c_str(), true);
+        rock.normalMap = sanctum::loadTexture(assetPath("textures/rocktop/marble_rock_03_nor_gl_2k.jpg").c_str(), false);
+        rock.metallicRoughnessMap = sanctum::loadTexture(assetPath("textures/rocktop/marble_rock_03_rough_2k.jpg").c_str(), false);
+        if (rock.baseColorMap == 0) rock.baseColorMap = solidTexture(70, 64, 60, true);
     }
 
     // Draws a RoomBuilder mesh with the stone material, skipping parts the cutaway hides.
-    void drawRoomMesh(const sanctum::RoomMesh& mesh, const sanctum::RoomCutaway& cut) {
+    void drawRoomMesh(const sanctum::RoomMesh& mesh, const sanctum::RoomCutaway& cut) { drawRoomMesh(mesh, cut, stone); }
+
+    // The same with another tiling material (the cave rock).
+    void drawRoomMesh(const sanctum::RoomMesh& mesh, const sanctum::RoomCutaway& cut,
+                      const sanctum::ModelMaterial& stone) {
         const glm::mat4 identity(1.0F);
         const glm::mat3 identity3(1.0F);
         const glm::vec3 white(1.0F);
@@ -1241,13 +1254,15 @@ glm::mat4 standModel(const sanctum::Model& m, glm::vec3 floorPoint, float height
     return glm::translate(t, -baseCenter);
 }
 
-// Uniformly scales the model so its widest horizontal side is `width`, centred on `center`.
-glm::mat4 centerModel(const sanctum::Model& m, glm::vec3 center, float width, float yaw = 0.0F) {
+// Uniformly scales the model horizontally so its widest side is `width` (and optionally
+// scales Y by `scaleY`), centred on `center`.
+glm::mat4 centerModel(const sanctum::Model& m, glm::vec3 center, float width, float yaw = 0.0F,
+                      float scaleY = 1.0F) {
     const glm::vec3 size = m.size();
     const float s = width / std::max(std::max(size.x, size.z), 0.0001F);
     glm::mat4 t = glm::translate(glm::mat4(1.0F), center);
     t = glm::rotate(t, yaw, glm::vec3(0.0F, 1.0F, 0.0F));
-    t = glm::scale(t, glm::vec3(s));
+    t = glm::scale(t, glm::vec3(s, s * scaleY, s));
     return glm::translate(t, -(m.boundsMin + m.boundsMax) * 0.5F);
 }
 
@@ -1373,6 +1388,7 @@ void drawLibrary(const sanctum::RoomCutaway& cut) {
 struct RelicRoomShell {
     sanctum::RoomMesh stone; // walls, niches, window frames, mullions, arches, spellbook block
     sanctum::RoomMesh sky;   // night-sky quads behind the windows
+    sanctum::RoomMesh rock;  // the cave ceiling and its stalactites (rocktop material)
 
     // Built once at startup from the room layout.
     void build() {
@@ -1414,9 +1430,32 @@ struct RelicRoomShell {
         b.addWallWithNiches({{room.minX, 0.0F, room.maxZ}, {1, 0, 0}, {0, 0, -1}, room.maxX - room.minX, H, T},
                             {{-room.minX, 2.4F, 0.0F, 3.6F, 1.2F, false}});
 
-        // Closed ceiling.
-        b.setPart(ShellPart::Ceiling);
-        b.addBox({0.0F, H + 0.15F, 0.0F}, {room.maxX + T, 0.15F, room.maxZ + T});
+        // Cave ceiling (CaveCeiling.hpp): a rough rock vault over the whole room, meeting the
+        // walls at 8.4 m (above the clerestory windows' tops at 8.2 m), coming down around the
+        // carved wooden panel to overlap its cut edge, with a few stalactites along the walls.
+        // A ceiling part: the Top view hides it.
+        {
+            const sanctum::CaveMesh cave = sanctum::buildCaveCeiling(sanctum::relicCaveCeiling(), sanctum::relicStalactites());
+            std::vector<glm::vec3> positions;
+            std::vector<glm::vec3> normals;
+            std::vector<glm::vec2> uvs;
+            positions.reserve(cave.vertices.size());
+            normals.reserve(cave.vertices.size());
+            uvs.reserve(cave.vertices.size());
+            for (const sanctum::CaveVertex& v : cave.vertices) {
+                positions.push_back(toGlm(v.position));
+                normals.push_back(toGlm(v.normal));
+                uvs.emplace_back(v.u, v.v);
+            }
+            b.setPart(ShellPart::Ceiling);
+            b.setMaterial(sanctum::RoomMaterial::Rock);
+            b.addMesh(positions, normals, uvs, cave.indices);
+            b.setMaterial(sanctum::RoomMaterial::Stone);
+            std::printf("Relic Room cave ceiling: %zu vertices (%zu in the grid), %zu triangles, %zu stalactites; "
+                        "rock down to %.2f m, lowest stalactite tip %.2f m\n",
+                        cave.vertices.size(), cave.ceilingVertexCount, cave.indices.size() / 3,
+                        sanctum::relicStalactites().size(), cave.lowestCeiling, cave.lowestTip);
+        }
 
         b.setPart(ShellPart::Always);
         // The spellbook's lectern-height block. (The central altar is the stone column model.)
@@ -1431,6 +1470,7 @@ struct RelicRoomShell {
 
         stone = b.upload(sanctum::RoomMaterial::Stone);
         sky = b.upload(sanctum::RoomMaterial::Sky);
+        rock = b.upload(sanctum::RoomMaterial::Rock);
         std::printf("Relic Room shell: %zu stone triangles, %zu sky triangles\n",
                     b.triangleCount(sanctum::RoomMaterial::Stone), b.triangleCount(sanctum::RoomMaterial::Sky));
     }
@@ -1505,47 +1545,12 @@ void drawRelicRoomCandles() {
     }
 }
 
-// Wooden coffer around the carved ceiling: four skirt boards from the stone ceiling down to
-// relicCeilingFrameBottom just outside the drawn square, and a moulding along their foot that
-// overlaps the square's cut edge. Hidden with the ceiling in the Top view.
-void drawRelicCeilingFrame(const sanctum::RoomCutaway& cut) {
-    if (cut.hideCeiling) return;
-    const sanctum::SceneLayout& room = NavigationController::layoutFor(SceneId::RelicRoom);
-    const sanctum::Vec3 c = sanctum::relicCeilingCenter();
-    const float h = sanctum::relicCeilingHalfSize;
-    const float bottom = sanctum::relicCeilingFrameBottom;
-    const float top = room.height;
-    const Material wood{srgb(74, 48, 30), 0.65F};
-    const Material moulding{srgb(92, 62, 38), 0.55F};
-    constexpr float board = 0.12F; // skirt thickness
-    const float skirtHalfY = (top - bottom) * 0.5F;
-    const float skirtY = bottom + skirtHalfY;
-    const float out = h + board * 0.5F;
-    const float span = h + board;
-    // The Front / Side views look in through the cut-away +Z / +X wall: the skirt on that
-    // side is cut away too, so the carving stays in view.
-    renderer.box({c.x, skirtY, c.z - out}, {span, skirtHalfY, board * 0.5F}, wood);
-    if (!cut.hideFrontWall) renderer.box({c.x, skirtY, c.z + out}, {span, skirtHalfY, board * 0.5F}, wood);
-    renderer.box({c.x - out, skirtY, c.z}, {board * 0.5F, skirtHalfY, span}, wood);
-    if (!cut.hideRightWall) renderer.box({c.x + out, skirtY, c.z}, {board * 0.5F, skirtHalfY, span}, wood);
-    // Moulding: 0.45 m wide (0.33 m inside the square), 0.22 m tall, at the skirt's foot.
-    constexpr float mw = 0.45F;
-    constexpr float mh = 0.11F;
-    const float mo = h + board - mw * 0.5F;
-    const float my = bottom + mh;
-    const float ms = h + board;
-    renderer.box({c.x, my, c.z - mo}, {ms, mh, mw * 0.5F}, moulding);
-    renderer.box({c.x, my, c.z + mo}, {ms, mh, mw * 0.5F}, moulding);
-    renderer.box({c.x - mo, my, c.z}, {mw * 0.5F, mh, ms}, moulding);
-    renderer.box({c.x + mo, my, c.z}, {mw * 0.5F, mh, ms}, moulding);
-}
-
 // Model matrix for a table entry (spinning entries turn with gTime).
 glm::mat4 placeSlot(const sanctum::Model& m, const sanctum::ModelSlot& slot) {
     const float yaw = glm::radians(slot.yawDegrees + slot.spinDegreesPerSecond * gTime);
     const glm::vec3 position = toGlm(slot.position);
     return slot.mode == sanctum::SizeMode::Height ? standModel(m, position, slot.size, yaw, slot.stretchZ)
-                                                  : centerModel(m, position, slot.size, yaw);
+                                                  : centerModel(m, position, slot.size, yaw, slot.scaleY);
 }
 
 // World-space bounding box of a placed model (its local box's 8 corners, transformed).
@@ -1623,8 +1628,8 @@ void drawRoomModels(bool library, const sanctum::SceneLayout& layout, const sanc
         if (slots[i].ceilingFeature && cut.hideCeiling) continue;
         ModelStyle style;
         if (slots[i].ceilingFeature) {
-            // Only its clean carved square: the scan's ragged edges are discarded (the wooden
-            // coffer frame, drawRelicCeilingFrame(), covers the cut).
+            // Only its clean carved square: the scan's ragged edges are discarded (the cave
+            // rock comes down over the cut, CaveCeiling.hpp).
             const sanctum::Vec3 c = sanctum::relicCeilingCenter();
             style.keepBox = {c.x, c.z, sanctum::relicCeilingHalfSize, sanctum::relicCeilingHalfSize};
         }
@@ -1714,25 +1719,17 @@ EffectsRenderer effects;
 // Location pictures in the Relic Room's four frames
 // ---------------------------------------------------------------------------
 
-// Where a picture's image is looked for: the source tree's assets first (so a photo dropped
-// into assets/textures/locations shows on the next run, without a rebuild), then the copy
-// next to the exe. .jpg is the documented name; .jpeg and .png are accepted too.
-std::string findLocationImage(const std::string& relativeJpg) {
-    std::vector<std::filesystem::path> roots;
+// The folder the frames' pictures come from: assets/portals in the source tree when the
+// build knows it (so dropping or renaming images there shows on the next run, without a
+// rebuild), otherwise the copy next to the executable. Only one folder is used, never both.
+std::filesystem::path portalPicturesFolder() {
 #ifdef SANCTUM_SOURCE_ASSETS_DIR
-    roots.push_back(std::filesystem::u8path(SANCTUM_SOURCE_ASSETS_DIR));
+    const std::filesystem::path source =
+        std::filesystem::u8path(SANCTUM_SOURCE_ASSETS_DIR) / sanctum::portalPicturesFolder;
+    std::error_code ec;
+    if (std::filesystem::is_directory(source, ec)) return source;
 #endif
-    roots.push_back(std::filesystem::u8path(assetPath("")));
-    const std::filesystem::path rel(relativeJpg);
-    for (const std::filesystem::path& root : roots) {
-        for (const char* ext : {".jpg", ".jpeg", ".png"}) {
-            std::filesystem::path candidate = root / rel;
-            candidate.replace_extension(ext);
-            std::error_code ec;
-            if (std::filesystem::is_regular_file(candidate, ec)) return candidate.string();
-        }
-    }
-    return {};
+    return std::filesystem::u8path(assetPath(sanctum::portalPicturesFolder));
 }
 
 // Dark grey placeholder with "location N" written across it (stb_easy_font, rasterised into
@@ -1801,18 +1798,28 @@ struct PictureRenderer {
         uTime = loc("uTime");
 
         const auto& pictures = sanctum::relicRoomPictures();
+        const std::filesystem::path folder = portalPicturesFolder();
+        const std::vector<std::filesystem::path> images = sanctum::listPortalImages(folder);
+        std::printf("Portal pictures: %zu image(s) in %s\n", images.size(), folder.string().c_str());
+        for (std::size_t k = 0; k < images.size(); ++k) {
+            std::printf("  %zu. %s%s\n", k + 1, images[k].filename().string().c_str(),
+                        k < pictures.size() ? "" : "  (not used: only the first 4 are)");
+        }
         for (std::size_t i = 0; i < pictures.size(); ++i) {
             const sanctum::LocationPicture& picture = pictures[i];
             Panel panel;
             int w = 0;
             int h = 0;
-            const std::string file = findLocationImage(picture.imagePath);
-            if (!file.empty()) {
-                panel.texture = sanctum::loadTexture(file.c_str(), true, true, 2048, &w, &h);
+            if (i < images.size()) {
+                // Loaded at most 2048 px on its longest side (larger images are halved).
+                panel.texture = sanctum::loadTexture(images[i].string().c_str(), true, true, 2048, &w, &h);
+                if (panel.texture == 0) {
+                    std::printf("%s: could not load %s\n", picture.name.c_str(), images[i].filename().string().c_str());
+                }
             }
             if (panel.texture == 0) {
-                std::printf("%s: no image at assets/%s, showing the \"location %zu\" placeholder\n",
-                            picture.name.c_str(), picture.imagePath.c_str(), i + 1);
+                std::printf("%s: no image in assets/%s, showing the \"location %zu\" placeholder\n",
+                            picture.name.c_str(), sanctum::portalPicturesFolder, i + 1);
                 panel.texture = locationPlaceholder(static_cast<int>(i + 1), picture.width / picture.height, w, h);
             }
             // The shimmer samples just past the edges: clamp instead of wrapping to the far side.
@@ -2555,11 +2562,11 @@ void renderFrame(GLFWwindow* window) {
         // Floor slab under the textured floor, for thickness in the edge-on views.
         renderer.box({0.0F, -0.06F, 0.0F}, {layout.maxX, 0.05F, layout.maxZ}, {srgb(53, 43, 61), 0.9F});
         drawRelicRoomCandles();
-        drawRelicCeilingFrame(cut);
         if (showPlayer) drawPlayer(frame);
 
         models.begin(frame);
         models.drawRoomMesh(relicShell.stone, cut);
+        models.drawRoomMesh(relicShell.rock, cut, models.rock);
         drawRoomModels(false, layout, cut, ModelPass::Opaque);
         effects.drawSky(relicShell.sky, frame, cut);
         pictures.draw(frame, effects.quad);

@@ -3,6 +3,7 @@
 #include "sanctum/Interactable.hpp"
 #include "sanctum/NavigationController.hpp"
 
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <vector>
@@ -30,6 +31,7 @@ struct ModelSlot {
                                // (ceiling / +Z wall / +X wall) like a code-built shell.
     float stretchZ{1.0F};      // Extra scale along the model's Z after sizing (Height mode).
     bool ceilingFeature{false}; // hidden in the Top view, like the ceiling it hangs from
+    float scaleY{1.0F};        // Extra vertical scale (Width mode).
 };
 
 [[nodiscard]] const std::vector<ModelSlot>& relicRoomModels();
@@ -54,12 +56,15 @@ constexpr float libraryBookSetYawDegrees = 20.0F;
 // Relic Room altar: the stone column with its shaft cut down, at the room centre.
 constexpr float relicAltarHeight = 1.12F; // 1.0 m wide at this height
 // Relic Room carved ceiling (wooden dome scan): scale 0.85 (19.151 model units wide),
+// flattened vertically by relicCeilingScaleY so it sits higher above the 6 m rotunda,
 // drawn only inside a square of +-relicCeilingHalfSize around its centre (axis-aligned once
-// turned), framed by a wooden coffer whose skirt reaches down to relicCeilingFrameBottom.
+// turned), set into the cave rock, which comes down to relicCeilingRockLip over its cut edge
+// (the edge's lowest point is about 7.67 m, half of it is below 8.07 m; CaveCeiling.hpp).
 constexpr float relicCeilingWidth = 19.151F * 0.85F;
+constexpr float relicCeilingScaleY = 0.50F;
 constexpr float relicCeilingYawDegrees = -25.5F;
 constexpr float relicCeilingHalfSize = 5.8F;
-constexpr float relicCeilingFrameBottom = 6.2F;
+constexpr float relicCeilingRockLip = 7.7F;
 [[nodiscard]] Vec3 relicCeilingCenter();
 // Library medieval window: on the east wall at gallery level, 3.6 m tall (1.46 m wide).
 constexpr float libraryWindowWallX = 8.66F;
@@ -92,12 +97,16 @@ struct LocationPicture {
     float width{1.0F};       // Opening width, metres.
     float height{1.0F};      // Opening height, metres (floor to top for the arches).
     bool roundTop{false};    // Semicircular top of radius width / 2 (the code-built arches).
-    std::string imagePath;   // Relative to assets/ (textures/locations/locationN.jpg).
 };
 
-// Image file for picture `number` (1-based): "textures/locations/location<number>.jpg".
-// Dropping that file into assets/textures/locations is all it takes to show it.
-[[nodiscard]] std::string locationImagePath(int number);
+// The frames' pictures come from one folder, assets/portals: its images (.jpg, .jpeg, .png,
+// any case) sorted alphabetically by file name, the first in frame 1 and so on. Dropping,
+// removing or renaming images there changes the frames on the next run, with no code change;
+// frames left without an image show a "location N" placeholder.
+inline constexpr const char* portalPicturesFolder = "portals";
+// The images directly in `folder`, sorted alphabetically (case-insensitive). Empty if the
+// folder does not exist.
+[[nodiscard]] std::vector<std::filesystem::path> listPortalImages(const std::filesystem::path& folder);
 [[nodiscard]] const std::vector<LocationPicture>& relicRoomPictures();
 
 // Part of the opening an image covers when fitted inside it without stretching: one of the

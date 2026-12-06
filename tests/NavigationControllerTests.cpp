@@ -1,4 +1,5 @@
 #include "sanctum/NavigationController.hpp"
+#include "sanctum/CaveCeiling.hpp"
 #include "sanctum/DoomStalker.hpp"
 #include "sanctum/Interactable.hpp"
 #include "sanctum/SceneModels.hpp"
@@ -8,6 +9,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <filesystem>
+#include <fstream>
 #include <optional>
 #include <set>
 #include <string>
@@ -413,8 +416,6 @@ void locationPicturesReplaceThePortals() {
     expect(pictures.size() == 4, "the Relic Room should have four location pictures");
     for (std::size_t i = 0; i < pictures.size(); ++i) {
         const sanctum::LocationPicture& p = pictures[i];
-        expect(p.imagePath == "textures/locations/location" + std::to_string(i + 1) + ".jpg",
-               "picture N should load textures/locations/locationN.jpg");
         expect(close(std::abs(p.center.x), 10.8F) && close(std::abs(p.normal.x), 1.0F) &&
                    p.center.x * p.normal.x < 0.0F,
                "each picture should stand 1.2 m in from a long wall, facing into the room");
@@ -428,7 +429,26 @@ void locationPicturesReplaceThePortals() {
                close(pictures[2].center.x, -10.8F) && close(pictures[2].center.z, 5.0F) &&
                close(pictures[3].center.x, 10.8F) && close(pictures[3].center.z, 5.0F),
            "the four frames should keep the old portal positions");
-    expect(sanctum::locationImagePath(3) == "textures/locations/location3.jpg", "locationImagePath should be 1-based");
+    // The pictures come from one folder, its images sorted alphabetically (case-insensitive);
+    // other files are ignored and a missing folder gives none.
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / "sanctum_portal_test";
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir);
+        for (const char* name : {"kamar tag.jpg", "Doomstadt.JPG", "notes.txt", "images (1).jpeg", "b.png"}) {
+            std::ofstream(dir / name) << "x";
+        }
+        fs::create_directories(dir / "sub.jpg");
+        const std::vector<fs::path> images = sanctum::listPortalImages(dir);
+        std::vector<std::string> names;
+        for (const fs::path& p : images) names.push_back(p.filename().string());
+        expect((names == std::vector<std::string>{"b.png", "Doomstadt.JPG", "images (1).jpeg", "kamar tag.jpg"}),
+               "listPortalImages should list the images alphabetically, ignoring case, other files and folders");
+        fs::remove_all(dir, ec);
+        expect(sanctum::listPortalImages(dir).empty(), "a missing portals folder should give no images");
+    }
 
     // Letterbox fit: never stretched, one side always fills the opening.
     const sanctum::PictureFit wide = sanctum::fitPicture(1600.0F, 900.0F, 2.0F, 3.75F);
@@ -588,12 +608,12 @@ void modelTablesHaveNoRepeats() {
         if (slot.path == dome) {
             const sanctum::SceneLayout& room = sanctum::NavigationController::layoutFor(sanctum::SceneId::RelicRoom);
             const float s = slot.size / 19.151F;  // Width mode: the widest side, 19.151 model units
-            const float top = slot.position.y + s * (1.998F + 0.2775F);
+            const float top = slot.position.y + s * slot.scaleY * (1.998F + 0.2775F);
             expect(slot.ceilingFeature && top < room.height && top > room.height - 0.2F,
                    "the carved ceiling should sit just under the 9 m ceiling");
             expect(std::hypot(slot.position.x, slot.position.z) < 0.2F, "the carved ceiling should be centred over the altar");
-            expect(sanctum::relicCeilingFrameBottom > 6.0F && sanctum::relicCeilingHalfSize + 0.12F < room.maxX,
-                   "the ceiling frame should stay above the rotunda (6 m) and inside the walls");
+            expect(sanctum::relicCeilingRockLip > 7.0F && sanctum::relicCeilingHalfSize < room.maxX,
+                   "the rock lip around the carved ceiling should stay well above the rotunda (6 m), inside the walls");
         }
     }
     expect(placedRelic == 6, "the Relic Room should place 6 models");
@@ -1121,6 +1141,56 @@ void fixedViewsFrameTheirSceneAndOverlayButtonsCanBeClicked() {
 
 } // namespace
 
+// The Relic Room's cave ceiling: one vertex per 0.25 m over the whole room, meeting every wall
+// above the clerestory windows, never near head height, clear of the rotunda, overlapping the
+// carved panel's cut edge, and its stalactites hang far above the player.
+void caveCeilingIsSafe() {
+    const sanctum::CaveCeilingSpec spec = sanctum::relicCaveCeiling();
+    const sanctum::SceneLayout& room = sanctum::NavigationController::layoutFor(sanctum::SceneId::RelicRoom);
+    const sanctum::CaveMesh cave = sanctum::buildCaveCeiling(spec, sanctum::relicStalactites());
+    expect(cave.ceilingVertexCount == 97U * 121U, "the cave grid should have one vertex per 0.25 m over 24 x 30 m");
+    expect(!cave.indices.empty() && cave.indices.size() % 3 == 0, "the cave should be a triangle list");
+    float wallMin = 99.0F;
+    float wallMax = -99.0F;
+    bool inside = true;
+    bool down = true;
+    for (std::size_t i = 0; i < cave.ceilingVertexCount; ++i) {
+        const sanctum::Vec3 p = cave.vertices[i].position;
+        inside = inside && p.x >= room.minX - 1e-4F && p.x <= room.maxX + 1e-4F && p.z >= room.minZ - 1e-4F &&
+                 p.z <= room.maxZ + 1e-4F && p.y <= room.height + 0.06F;
+        down = down && cave.vertices[i].normal.y < 0.0F;
+        const bool atWall = std::abs(p.x - room.minX) < 1e-3F || std::abs(p.x - room.maxX) < 1e-3F ||
+                            std::abs(p.z - room.minZ) < 1e-3F || std::abs(p.z - room.maxZ) < 1e-3F;
+        if (atWall) {
+            wallMin = std::min(wallMin, p.y);
+            wallMax = std::max(wallMax, p.y);
+        }
+        // Over the rotunda (r <= 5.75, top at 6.0 m) the rock stays at least 1 m above it.
+        if (std::hypot(p.x, p.z) <= 5.8F) expect(p.y >= 7.0F, "the cave rock should stay well above the rotunda");
+    }
+    expect(inside, "the cave grid should stay inside the walls and under the 9 m wall tops");
+    expect(down, "the cave's normals should point down into the room");
+    expect(std::abs(wallMin - (spec.top - spec.wallDip)) < 1e-3F && std::abs(wallMax - wallMin) < 1e-3F,
+           "the rock should meet every wall at one height (no displacement at the walls)");
+    expect(wallMin > 8.2F, "the rock should meet the walls above the clerestory windows (tops at 8.2 m)");
+    expect(cave.lowestCeiling > 6.5F, "the cave ceiling should never come near head height");
+    // Around the carved panel: hidden above it, a lip just inside its cut edge (lower than most
+    // of that edge), then the funnel up to the vault.
+    const sanctum::Vec3 c = sanctum::relicCeilingCenter();
+    expect(sanctum::caveCeilingHeight(spec, c.x, c.z) > room.height, "the rock should stay above the panel's middle");
+    const float lip = sanctum::caveCeilingHeight(spec, c.x + spec.panelHalf - spec.lipInset + 0.05F, c.z);
+    expect(lip < 8.0F && lip > 7.4F, "the rock should come down over the panel's cut edge");
+    // Stalactites: 0.3-1.2 m long, tips at least 2.6 m up, none over the walk area's middle.
+    expect(cave.lowestTip >= 2.6F, "every stalactite tip should be at least 2.6 m above the floor");
+    for (const sanctum::Stalactite& s : sanctum::relicStalactites()) {
+        expect(s.length >= 0.3F && s.length <= 1.2F, "stalactites should be 0.3-1.2 m long");
+        expect(std::abs(s.x) >= 9.3F || std::abs(s.z) >= 13.0F, "stalactites should hang along the walls, off the routes");
+        expect(s.x - s.radius > room.minX && s.x + s.radius < room.maxX && s.z - s.radius > room.minZ &&
+                   s.z + s.radius < room.maxZ,
+               "stalactites should not poke through the walls");
+    }
+}
+
 int main() {
     // Keep tests small and independent; report every failure in one run.
     movementIsTimeBasedAndAvailableInFixedViews();
@@ -1128,6 +1198,7 @@ int main() {
     sceneMemoryCutawayShakeAndOverrideKeysWork();
     relicRoomLimitsPedestalAndBoundaryFlagWork();
     relicRoomLayoutMatchesSpec();
+    caveCeilingIsSafe();
     interactableRangeAngleAndClosestTargetWork();
     locationPicturesReplaceThePortals();
     modelTablesHaveNoRepeats();

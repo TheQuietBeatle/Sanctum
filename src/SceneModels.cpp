@@ -1,5 +1,7 @@
 #include "sanctum/SceneModels.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <utility>
 
@@ -34,11 +36,11 @@ const std::vector<ModelSlot>& relicRoomModels() {
         // Carved wooden ceiling (wooden dome scan, simplified by gltfpack to 126k triangles)
         // as the room's ceiling centrepiece: carved face down, turned -25.5 degrees so its
         // carved square is square with the room, the dragon medallion over the altar. Only
-        // the clean carved square (relicCeilingHalfSize each way) is drawn; a code-built
-        // wooden coffer frame hides its cut edge. See relicCeilingCenter().
+        // the clean carved square (relicCeilingHalfSize each way) is drawn, set into the cave
+        // rock ceiling, which overlaps its cut edge. See relicCeilingCenter().
         {"Carved wooden ceiling", "models/wooden_dome_from_longfusi/scene_simplified.gltf",
          relicCeilingCenter(), relicCeilingYawDegrees, relicCeilingWidth, SizeMode::Width, 0.0F, 0.0F, true, false,
-         1.0F, true},
+         1.0F, true, relicCeilingScaleY},
     };
     return slots;
 }
@@ -75,12 +77,12 @@ const std::vector<ModelSlot>& libraryModels() {
 
 Vec3 relicCeilingCenter() {
     // Width mode centres the model's bounding box on this point. Measured from the scan
-    // (scale 0.85): its highest point is 1.934 m above the box centre, so the centre at 7.036
-    // puts the top 3 cm under the 9 m ceiling; inside the drawn square the panel stays above
-    // 6.31 m (the rotunda's top is at 6.0 m), and over the rotunda ring above 6.84 m. The
-    // dragon medallion sits 0.13 m off the box centre: after the turn, this offset centres it
-    // over the altar at (0, 0).
-    return {0.059F, 7.036F, 0.113F};
+    // (horizontal scale 0.85, vertical scale relicCeilingScaleY = 0.50): its highest point is
+    // 1.934 * 0.50 = 0.967 m above the box centre, so the centre at 8.00 puts the top ~3.3 cm
+    // under the 9 m ceiling; inside the drawn square the panel stays above ~7.64 m (1.64 m
+    // above the 6.0 m rotunda). The dragon medallion sits 0.13 m off the box centre: after the
+    // turn, this offset centres it over the altar at (0, 0).
+    return {0.059F, 8.00F, 0.113F};
 }
 
 Vec3 libraryWindowBase() {
@@ -124,20 +126,39 @@ Interactable makeSpellbookInteractable(std::function<void()> onInteract) {
     return {"Spellbook", {-6.0F, 1.3F, 9.0F}, 2.5F, 40.0F, std::move(onInteract)};
 }
 
-std::string locationImagePath(int number) {
-    return "textures/locations/location" + std::to_string(number) + ".jpg";
+std::vector<std::filesystem::path> listPortalImages(const std::filesystem::path& folder) {
+    auto lower = [](std::string text) {
+        std::transform(text.begin(), text.end(), text.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return text;
+    };
+    std::vector<std::filesystem::path> images;
+    std::error_code ec;
+    if (!std::filesystem::is_directory(folder, ec)) return images;
+    for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        const std::string ext = lower(entry.path().extension().string());
+        if (ext == ".jpg" || ext == ".jpeg" || ext == ".png") images.push_back(entry.path());
+    }
+    std::sort(images.begin(), images.end(), [&](const std::filesystem::path& a, const std::filesystem::path& b) {
+        const std::string la = lower(a.filename().string());
+        const std::string lb = lower(b.filename().string());
+        return la != lb ? la < lb : a.filename().string() < b.filename().string();
+    });
+    return images;
 }
 
 const std::vector<LocationPicture>& relicRoomPictures() {
-    // name, frame model, opening centre, normal (into the room), width, height, round top, image.
+    // name, frame model, opening centre, normal (into the room), width, height, round top.
+    // Their images: listPortalImages(assets/portals), in order.
     // Picture 1 is framed by the downloaded pillar gateway; 2-4 by stone arches built in code,
     // whose openings run from the floor to the top of the semicircle.
     static const std::vector<LocationPicture> pictures{
         {"Location 1", "models/medevial_pillar/scene.gltf",
-         {-frameX, 1.8F, -7.0F}, {1.0F, 0.0F, 0.0F}, 1.6F, 3.6F, false, locationImagePath(1)},
-        {"Location 2", "", {frameX, 1.975F, -7.0F}, {-1.0F, 0.0F, 0.0F}, 2.2F, 3.95F, true, locationImagePath(2)},
-        {"Location 3", "", {-frameX, 1.875F, 5.0F}, {1.0F, 0.0F, 0.0F}, 2.0F, 3.75F, true, locationImagePath(3)},
-        {"Location 4", "", {frameX, 1.675F, 5.0F}, {-1.0F, 0.0F, 0.0F}, 1.8F, 3.35F, true, locationImagePath(4)},
+         {-frameX, 1.8F, -7.0F}, {1.0F, 0.0F, 0.0F}, 1.6F, 3.6F, false},
+        {"Location 2", "", {frameX, 1.975F, -7.0F}, {-1.0F, 0.0F, 0.0F}, 2.2F, 3.95F, true},
+        {"Location 3", "", {-frameX, 1.875F, 5.0F}, {1.0F, 0.0F, 0.0F}, 2.0F, 3.75F, true},
+        {"Location 4", "", {frameX, 1.675F, 5.0F}, {-1.0F, 0.0F, 0.0F}, 1.8F, 3.35F, true},
     };
     return pictures;
 }

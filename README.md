@@ -51,13 +51,17 @@ placed by their measured bounding boxes:
   with an emissive doorframe rim and floor mist. Colours there are display sRGB values,
   converted to linear for lighting. Fog is off in the fixed (orthographic) views.
 - **Relic Room** (24 m x 30 m, 9 m tall): stone walls built in code (`src/RoomBuilder.cpp`)
-  with burial niches, clerestory windows onto a night sky and an entrance recess; a gothic
+  with burial niches, clerestory windows onto a night sky and an entrance recess, under a
+  rough cave-rock ceiling; a gothic
   rotunda around the altar and spell circle; a flying spellbook; four picture frames on
   the long walls (the downloaded pillar gateway and three stone arches built in code), each
   showing a photo of another place, like a window of the Sanctum onto another city. The
-  photos are `assets/textures/locations/location1.jpg` .. `location4.jpg`: dropping a file
-  there is all it takes (it is read from the source tree on the next run, no rebuild or code
-  change); a missing one shows a dark grey "location N" placeholder. Each photo is fitted
+  photos come from one folder, `assets/portals`: its images (.jpg, .jpeg, .png) sorted
+  alphabetically by file name go into frames 1-4 in order (more than 4: the first 4 are used,
+  and the startup log lists which). Dropping, removing or renaming images there changes the
+  frames on the next run (the folder is read from the source tree, no rebuild or code
+  change); a frame left without an image shows a dark grey "location N" placeholder. Images
+  larger than 2048 px are halved at load time. Each photo is fitted
   inside its opening without stretching (black letterbox), lit like any surface plus a faint
   glow of its own (emissive 0.35, still fogged), with a very slow 0.002 UV shimmer
   (`relicRoomPictures()` and `fitPicture()` in `src/SceneModels.cpp`). Only real downloaded
@@ -69,11 +73,21 @@ placed by their measured bounding boxes:
   simplified to 126k triangles) hung carved face down under the 9 m ceiling, turned -25.5
   degrees so its carving is square with the room, the dragon medallion over the altar. The
   rotunda has no dome of its own (it is an open ring of arches, 6 m tall), so the panel
-  hangs above it (lowest point 6.3 m). Only its clean 11.6 m carved square is drawn (the
-  model shader discards the scan's ragged edges outside a world box), and a code-built
-  wooden coffer (skirt boards from the ceiling down to 6.2 m and a moulding at their foot)
-  hides the cut. It is hidden in the Top view, and the near skirt boards are cut away in the
-  Front and Side views.
+  hangs above it (flattened vertically, lowest point 7.6 m), set into the cave rock like an
+  old shrine's ceiling embedded in the cave. Only its clean 11.6 m carved square is drawn
+  (the model shader discards the scan's ragged edges outside a world box), and the rock
+  comes down to 7.7 m just inside that cut edge, overlapping it.
+  The cave ceiling (`src/CaveCeiling.cpp`, `relicCaveCeiling()`) is built in code: a grid over
+  the whole room, one vertex per 0.25 m (97 x 121), pushed down by layered value noise
+  (lumps up to 0.85 m about 4 m across, bumps of 0.1 m) with smooth normals recomputed after
+  the displacement; the rocktop textures (no height map in the set) tile once per 2 m with
+  their normal map on top. The noise fades out at the walls and the vault dips 0.6 m towards
+  them, so the rock meets every wall at 8.4 m (above the clerestory windows' tops at 8.2 m)
+  and rises to about 9 m in the middle; around the carved panel it funnels down to the lip.
+  Thirteen code-built stalactites (0.35-1.2 m, same rock texture) hang along the walls, off
+  the walking routes; the lowest tip is 7.1 m up. The rock is lit only by the existing
+  candles, spotlight and the altar uplight (nothing new), and the fog swallows its far
+  parts. The cave and the carved panel are hidden in the Top view.
   Lighting matches the Library's horror mood, with every value in one `RelicRoomLighting`
   struct (`src/RelicRoomLighting.hpp`, mutable at run time as `gRelicRoomLighting`): ambient
   0.008, fog (0.01, 0.01, 0.015) with exponential density 0.07, pale moonlight (0.45, 0.55,

@@ -15,7 +15,7 @@ namespace sanctum {
 // material, and inside each material per cutaway part, so the shell uploads as one mesh
 // per material and the Top/Front/Side views can still hide the ceiling and near walls.
 
-enum class RoomMaterial { Stone, Sky, Count };
+enum class RoomMaterial { Stone, Sky, Rock, Count };
 enum class ShellPart { Always, Ceiling, FrontWall, RightWall, Count };
 
 // A straight wall. `start` is on the inner (room-side) face at floor level; the wall runs
@@ -55,6 +55,14 @@ public:
 
     // Later geometry goes into this cutaway part (default: always drawn).
     void setPart(ShellPart part) { part_ = part; }
+    // Later geometry (from addMesh) uses this material; the shapes above pick their own.
+    void setMaterial(RoomMaterial material) { material_ = material; }
+
+    // A ready-made triangle mesh (positions, smooth normals, UVs; front faces counter-clockwise
+    // seen from where the normals point), added to the current material and part. Tangents are
+    // generated from the UVs, so a normal map works on it like on the rest of the shell.
+    void addMesh(const std::vector<glm::vec3>& positions, const std::vector<glm::vec3>& normals,
+                 const std::vector<glm::vec2>& uvs, const std::vector<unsigned>& indices);
 
     // Box from its centre and half extents, turned `yaw` radians about +Y.
     void addBox(glm::vec3 center, glm::vec3 halfSize, float yaw = 0.0F);

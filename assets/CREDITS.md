@@ -61,3 +61,13 @@ the shader), not in the file.
 | --- | --- | --- | --- |
 | Medieval Blocks 03 (2K: diff, nor_gl, rough) | Floors | [Poly Haven](https://polyhaven.com/a/medieval_blocks_03) | CC0 |
 | Rock Wall 05 (2K: diff, nor_gl, rough) | Relic Room walls, niches, arches, window frames, picture arches | [Poly Haven](https://polyhaven.com/a/rock_wall_05) | CC0 |
+| Marble Rock 03 (2K: diff, nor_gl, rough; `textures/rocktop`) | Relic Room cave ceiling and stalactites | [Poly Haven](https://polyhaven.com/a/marble_rock_03) | CC0 |
+
+The rocktop maps are already 2048 px (kept as delivered: diffuse JPG, OpenGL normal JPG,
+roughness JPG; the set has no AO or height map).
+
+## Portal pictures (`assets/portals`)
+
+The photos in the Relic Room's four frames are supplied by the project author
+(`doomstadt.jpg`, `images (1).jpg`, `kamar tag.jpg`; all under 2048 px, unchanged). Their
+original sources are not recorded here: add them before publishing the project.
