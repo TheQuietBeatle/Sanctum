@@ -149,21 +149,27 @@ std::vector<std::filesystem::path> listPortalImages(const std::filesystem::path&
 }
 
 const std::vector<LocationPicture>& relicRoomPictures() {
-    // name, frame model, opening centre, normal (into the room), width, height, round top.
-    // Their images: listPortalImages(assets/portals), in order.
+    // name, frame model, opening centre, normal (into the room), width, height, round top,
+    // front offset of the photo. Their images: listPortalImages(assets/portals), in order.
     // Picture 1 is framed by the downloaded pillar gateway; 2-4 by stone arches built in code,
-    // whose openings run from the floor to the top of the semicircle.
+    // whose openings run from the floor to the top of the semicircle (the arch is centred on
+    // the picture's centre, so the photo is moved forward to just behind its front face).
+    // Picture 1's opening was measured from the pillar model's vertices (placed 5 m tall at
+    // (-10.8, 0, -7)): between the jambs' inner faces at z = -7.920 and -6.135, from the floor
+    // to the lintel's flat underside at 4.066 m; the jambs' room-side faces are at x = -10.226,
+    // and the photo stands pictureInset behind them.
+    constexpr float archFront = 0.5F * pictureArchDepth - pictureInset;
     static const std::vector<LocationPicture> pictures{
         {"Location 1", "models/medevial_pillar/scene.gltf",
-         {-frameX, 1.8F, -7.0F}, {1.0F, 0.0F, 0.0F}, 1.6F, 3.6F, false},
-        {"Location 2", "", {frameX, 1.975F, -7.0F}, {-1.0F, 0.0F, 0.0F}, 2.2F, 3.95F, true},
-        {"Location 3", "", {-frameX, 1.875F, 5.0F}, {1.0F, 0.0F, 0.0F}, 2.0F, 3.75F, true},
-        {"Location 4", "", {frameX, 1.675F, 5.0F}, {-1.0F, 0.0F, 0.0F}, 1.8F, 3.35F, true},
+         {-10.226F - pictureInset, 2.033F, -7.0275F}, {1.0F, 0.0F, 0.0F}, 1.785F, 4.066F, false},
+        {"Location 2", "", {frameX, 1.975F, -7.0F}, {-1.0F, 0.0F, 0.0F}, 2.2F, 3.95F, true, archFront},
+        {"Location 3", "", {-frameX, 1.875F, 5.0F}, {1.0F, 0.0F, 0.0F}, 2.0F, 3.75F, true, archFront},
+        {"Location 4", "", {frameX, 1.675F, 5.0F}, {-1.0F, 0.0F, 0.0F}, 1.8F, 3.35F, true, archFront},
     };
     return pictures;
 }
 
-PictureFit fitPicture(float imageWidth, float imageHeight, float openingWidth, float openingHeight) {
+PictureCrop coverPicture(float imageWidth, float imageHeight, float openingWidth, float openingHeight) {
     const bool valid = std::isfinite(imageWidth) && std::isfinite(imageHeight) && std::isfinite(openingWidth) &&
                        std::isfinite(openingHeight) && imageWidth > 0.0F && imageHeight > 0.0F &&
                        openingWidth > 0.0F && openingHeight > 0.0F;
@@ -173,9 +179,9 @@ PictureFit fitPicture(float imageWidth, float imageHeight, float openingWidth, f
     const float imageAspect = imageWidth / imageHeight;
     const float openingAspect = openingWidth / openingHeight;
     if (imageAspect >= openingAspect) {
-        return {1.0F, openingAspect / imageAspect}; // wider than the opening: bars above and below
+        return {openingAspect / imageAspect, 1.0F}; // wider than the opening: crop the sides
     }
-    return {imageAspect / openingAspect, 1.0F};     // taller: bars left and right
+    return {1.0F, imageAspect / openingAspect};     // taller: crop top and bottom
 }
 
 } // namespace sanctum

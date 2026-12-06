@@ -58,7 +58,7 @@ struct RelicRoomLighting {
     // Faint warm light just above the altar, reaching the carved ceiling 7 m up (about 1/40
     // of the spotlight's strength on the altar; the carving is only just readable).
     LampLight uplight;
-    float pictureEmissive{0.35F};  // the location pictures' own glow (still fogged)
+    float pictureEmissive{0.6F};   // the location pictures' own glow, like lit windows (still fogged)
     float pictureShimmer{0.002F};  // UV offset amplitude: offset = pictureShimmer * sin(t)
     float modelGlow{0.6F};         // emissive strength of glowing models (the spell circle)
 };

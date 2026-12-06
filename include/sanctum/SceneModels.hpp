@@ -87,8 +87,10 @@ constexpr float libraryTorchHeight = 0.80F; // with its flame cards; the torch i
 [[nodiscard]] Interactable makeSpellbookInteractable(std::function<void()> onInteract);
 
 // A picture in one of the Relic Room's four stone frames (two per long wall): a photo of
-// another place, like a window of the Sanctum looking out to another city. The panel fills
-// the frame's opening; the image is fitted inside it without stretching (black letterbox).
+// another place, like a window of the Sanctum looking out to another city. The photo is the
+// only surface in the opening: it fills the whole opening (an arch's round top too), set
+// `frontOffset` m in front of `center` along the normal, 1.5 cm behind the frame's front face,
+// and the image covers it without stretching (the overflow is cropped, centred).
 struct LocationPicture {
     std::string name;        // "Location 1" .. "Location 4"
     std::string frameModel;  // Model path of the frame, or "" for a stone arch built in code.
@@ -97,6 +99,7 @@ struct LocationPicture {
     float width{1.0F};       // Opening width, metres.
     float height{1.0F};      // Opening height, metres (floor to top for the arches).
     bool roundTop{false};    // Semicircular top of radius width / 2 (the code-built arches).
+    float frontOffset{0.0F}; // The photo's plane: center + normal * frontOffset.
 };
 
 // The frames' pictures come from one folder, assets/portals: its images (.jpg, .jpeg, .png,
@@ -109,12 +112,19 @@ inline constexpr const char* portalPicturesFolder = "portals";
 [[nodiscard]] std::vector<std::filesystem::path> listPortalImages(const std::filesystem::path& folder);
 [[nodiscard]] const std::vector<LocationPicture>& relicRoomPictures();
 
-// Part of the opening an image covers when fitted inside it without stretching: one of the
-// two is 1, the other <= 1 (the rest is the black letterbox). Invalid sizes give {1, 1}.
-struct PictureFit {
+// "Cover" fit: the part of the image shown when it fills the whole opening without
+// stretching. Fractions of the image's width and height: one is 1, the other <= 1 (that side
+// is cropped, centred). Invalid sizes give {1, 1}.
+struct PictureCrop {
     float width{1.0F};
     float height{1.0F};
 };
-[[nodiscard]] PictureFit fitPicture(float imageWidth, float imageHeight, float openingWidth, float openingHeight);
+[[nodiscard]] PictureCrop coverPicture(float imageWidth, float imageHeight, float openingWidth, float openingHeight);
+
+// Code-built picture arches: 0.45 m frame, 0.7 m deep, centred on the picture's centre.
+constexpr float pictureArchFrameWidth = 0.45F;
+constexpr float pictureArchDepth = 0.7F;
+// The photo sits this far behind its frame's front face.
+constexpr float pictureInset = 0.015F;
 
 } // namespace sanctum

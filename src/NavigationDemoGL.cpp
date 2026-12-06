@@ -30,6 +30,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -408,30 +409,29 @@ void main() {
 }
 )";
 
-// The photo is fitted inside the opening without stretching (uFit = part of the opening it
-// covers; the rest is black), shifted by a tiny slow shimmer, lit like any surface plus a
-// faint glow of its own, and then fogged. Openings with a round top are cut to the arch.
+// The photo covers the whole panel without stretching (uCrop = the centred part of the
+// image shown; the overflow is cropped), shifted by a tiny slow shimmer, lit like any surface
+// plus a glow of its own, and then fogged. Round-topped openings are cut to the arch: the
+// panel is the opening's bounding box and fragments outside the half-disc are discarded.
 constexpr const char* pictureFragmentMain = R"(
 in vec3 vPos;
 in vec2 vUV;
 out vec4 fragColor;
 uniform sampler2D uImage;   // sRGB
-uniform vec2 uFit;
-uniform vec2 uPanelSize;    // opening width, height (m)
-uniform bool uRoundTop;
+uniform vec2 uCrop;
+uniform vec2 uPanelSize;    // drawn panel width, height (m)
+uniform vec3 uArch;         // x: spring height above the panel's bottom, y: radius, z: 1 = round top
 uniform vec3 uNormal;
 uniform float uEmissive;
 uniform float uShimmer;     // UV offset = uShimmer * sin(uTime)
 uniform float uTime;
 void main() {
-    if (uRoundTop) {
-        float r = uPanelSize.x * 0.5;
-        vec2 p = vec2((vUV.x - 0.5) * uPanelSize.x, vUV.y * uPanelSize.y - (uPanelSize.y - r));
-        if (p.y > 0.0 && dot(p, p) > r * r) discard;
+    if (uArch.z > 0.5) {
+        vec2 p = vec2((vUV.x - 0.5) * uPanelSize.x, vUV.y * uPanelSize.y - uArch.x);
+        if (p.y > 0.0 && dot(p, p) > uArch.y * uArch.y) discard;
     }
-    vec2 uv = (vUV - 0.5) / uFit + 0.5;
-    bool inside = all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)));
-    vec3 albedo = inside ? texture(uImage, clamp(uv + vec2(uShimmer * sin(uTime)), 0.0, 1.0)).rgb : vec3(0.0);
+    vec2 uv = (vUV - 0.5) * uCrop + 0.5 + vec2(uShimmer * sin(uTime));
+    vec3 albedo = texture(uImage, clamp(uv, 0.0, 1.0)).rgb;
     vec3 color = lightSurface(normalize(uNormal), vPos, albedo, 0.7) + albedo * uEmissive;
     fragColor = toDisplay(applyFog(color, vPos));
 }
@@ -1465,7 +1465,8 @@ struct RelicRoomShell {
         for (const sanctum::LocationPicture& picture : sanctum::relicRoomPictures()) {
             if (!picture.frameModel.empty()) continue;
             b.addArch({picture.center.x, 0.0F, picture.center.z}, toGlm(picture.normal), picture.width,
-                      picture.center.y + picture.height * 0.5F, 0.45F, 0.7F);
+                      picture.center.y + picture.height * 0.5F, sanctum::pictureArchFrameWidth,
+                      sanctum::pictureArchDepth);
         }
 
         stone = b.upload(sanctum::RoomMaterial::Stone);
@@ -1774,14 +1775,21 @@ GLuint locationPlaceholder(int number, float aspect, int& width, int& height) {
 struct PictureRenderer {
     struct Panel {
         GLuint texture{};
-        sanctum::PictureFit fit;
+        sanctum::PictureCrop crop;
     };
 
     GLuint program{};
     FrameUniforms frameUniforms;
-    GLint uModel{-1}, uImage{-1}, uFit{-1}, uPanelSize{-1}, uRoundTop{-1}, uNormal{-1};
+    GLint uModel{-1}, uImage{-1}, uCrop{-1}, uPanelSize{-1}, uArch{-1}, uNormal{-1};
     GLint uEmissive{-1}, uShimmer{-1}, uTime{-1};
     std::vector<Panel> panels; // one per relicRoomPictures() entry
+    float anisotropy{1.0F};    // max anisotropic filtering level (1 = not available)
+    // Values of GL_TEXTURE_MAX_ANISOTROPY / GL_MAX_TEXTURE_MAX_ANISOTROPY (same as _EXT).
+    static constexpr GLenum kTextureMaxAnisotropy = 0x84FE;
+    static constexpr GLenum kMaxTextureMaxAnisotropy = 0x84FF;
+    // Panels overlap the frame by this much (sides and top) so no gap shows at the edges;
+    // the overlap is hidden behind the frame, which stands in front of the photo.
+    static constexpr float overlap = 0.01F;
 
     void init() {
         program = linkProgram(pictureVertexShader, withLighting(pictureFragmentMain).c_str());
@@ -1789,15 +1797,29 @@ struct PictureRenderer {
         auto loc = [this](const char* name) { return glGetUniformLocation(program, name); };
         uModel = loc("uModel");
         uImage = loc("uImage");
-        uFit = loc("uFit");
+        uCrop = loc("uCrop");
         uPanelSize = loc("uPanelSize");
-        uRoundTop = loc("uRoundTop");
+        uArch = loc("uArch");
         uNormal = loc("uNormal");
         uEmissive = loc("uEmissive");
         uShimmer = loc("uShimmer");
         uTime = loc("uTime");
 
         const auto& pictures = sanctum::relicRoomPictures();
+        // Anisotropic filtering (GL 4.6 core, or the EXT/ARB extension): the largest level.
+        GLint extensionCount = 0;
+        glGetIntegerv(GL_NUM_EXTENSIONS, &extensionCount);
+        for (GLint e = 0; e < extensionCount; ++e) {
+            const char* name = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, static_cast<GLuint>(e)));
+            if (name && (std::strcmp(name, "GL_EXT_texture_filter_anisotropic") == 0 ||
+                         std::strcmp(name, "GL_ARB_texture_filter_anisotropic") == 0)) {
+                glGetFloatv(kMaxTextureMaxAnisotropy, &anisotropy);
+                anisotropy = std::min(anisotropy, 16.0F);
+                break;
+            }
+        }
+        std::printf("Picture textures: trilinear mipmaps, anisotropic filtering %s (x%.0f)\n",
+                    anisotropy > 1.0F ? "on" : "not available", std::max(anisotropy, 1.0F));
         const std::filesystem::path folder = portalPicturesFolder();
         const std::vector<std::filesystem::path> images = sanctum::listPortalImages(folder);
         std::printf("Portal pictures: %zu image(s) in %s\n", images.size(), folder.string().c_str());
@@ -1822,13 +1844,19 @@ struct PictureRenderer {
                             picture.name.c_str(), sanctum::portalPicturesFolder, i + 1);
                 panel.texture = locationPlaceholder(static_cast<int>(i + 1), picture.width / picture.height, w, h);
             }
-            // The shimmer samples just past the edges: clamp instead of wrapping to the far side.
+            // Clamp to the edge (no seams from wrapping to the far side), trilinear mipmaps
+            // (loadTexture builds them) and anisotropic filtering where the driver has it, so
+            // the photos stay sharp when seen at an angle.
             glBindTexture(GL_TEXTURE_2D, panel.texture);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            panel.fit = sanctum::fitPicture(static_cast<float>(w), static_cast<float>(h), picture.width, picture.height);
-            std::printf("%s: image %dx%d in a %.2f x %.2f m opening, covers %.0f%% x %.0f%%\n", picture.name.c_str(), w, h,
-                        picture.width, picture.height, panel.fit.width * 100.0F, panel.fit.height * 100.0F);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            if (anisotropy > 1.0F) glTexParameterf(GL_TEXTURE_2D, kTextureMaxAnisotropy, anisotropy);
+            panel.crop = sanctum::coverPicture(static_cast<float>(w), static_cast<float>(h), picture.width, picture.height);
+            std::printf("%s: image %dx%d covers its %.3f x %.3f m opening, showing %.0f%% x %.0f%% of the image\n",
+                        picture.name.c_str(), w, h, picture.width, picture.height, panel.crop.width * 100.0F,
+                        panel.crop.height * 100.0F);
             panels.push_back(panel);
         }
     }
@@ -1848,12 +1876,18 @@ struct PictureRenderer {
             const sanctum::LocationPicture& p = pictures[i];
             const glm::vec3 n = glm::normalize(toGlm(p.normal));
             const glm::vec3 right = glm::normalize(glm::cross(glm::vec3(0.0F, 1.0F, 0.0F), n)); // the viewer's right
-            const glm::mat4 model(glm::vec4(right * p.width, 0.0F), glm::vec4(0.0F, p.height, 0.0F, 0.0F),
-                                  glm::vec4(n, 0.0F), glm::vec4(toGlm(p.center), 1.0F));
+            // The opening's box, grown by the overlap at the sides and top (its bottom stays on
+            // the floor), in the photo's plane just behind the frame's front face.
+            const float w = p.width + 2.0F * overlap;
+            const float h = p.height + overlap;
+            const glm::vec3 center = toGlm(p.center) + n * p.frontOffset + glm::vec3(0.0F, 0.5F * overlap, 0.0F);
+            const glm::mat4 model(glm::vec4(right * w, 0.0F), glm::vec4(0.0F, h, 0.0F, 0.0F), glm::vec4(n, 0.0F),
+                                  glm::vec4(center, 1.0F));
             glUniformMatrix4fv(uModel, 1, GL_FALSE, glm::value_ptr(model));
-            glUniform2f(uFit, panels[i].fit.width, panels[i].fit.height);
-            glUniform2f(uPanelSize, p.width, p.height);
-            glUniform1i(uRoundTop, p.roundTop ? 1 : 0);
+            glUniform2f(uCrop, panels[i].crop.width, panels[i].crop.height);
+            glUniform2f(uPanelSize, w, h);
+            const float r = 0.5F * p.width;
+            glUniform3f(uArch, p.height - r, r + overlap, p.roundTop ? 1.0F : 0.0F);
             glUniform3fv(uNormal, 1, glm::value_ptr(n));
             glBindTexture(GL_TEXTURE_2D, panels[i].texture);
             glDrawElements(GL_TRIANGLES, quad.indexCount, GL_UNSIGNED_INT, nullptr);

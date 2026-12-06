@@ -416,19 +416,29 @@ void locationPicturesReplaceThePortals() {
     expect(pictures.size() == 4, "the Relic Room should have four location pictures");
     for (std::size_t i = 0; i < pictures.size(); ++i) {
         const sanctum::LocationPicture& p = pictures[i];
-        expect(close(std::abs(p.center.x), 10.8F) && close(std::abs(p.normal.x), 1.0F) &&
+        expect(std::abs(p.center.x) > 10.0F && std::abs(p.center.x) < 11.0F && close(std::abs(p.normal.x), 1.0F) &&
                    p.center.x * p.normal.x < 0.0F,
-               "each picture should stand 1.2 m in from a long wall, facing into the room");
+               "each picture should stand about 1.2 m in from a long wall, facing into the room");
+        // The photo sits just behind its frame's front face: for the arches, pictureInset
+        // behind the front of a pictureArchDepth-deep arch centred on the picture.
+        if (p.roundTop) {
+            expect(close(p.frontOffset, 0.5F * sanctum::pictureArchDepth - sanctum::pictureInset),
+                   "an arch's photo should stand just behind the arch's front face");
+        }
         expect(close(p.center.y, p.height * 0.5F) || !p.roundTop,
                "an arch opening should run from the floor to the top of its semicircle");
         expect(p.roundTop == p.frameModel.empty(), "code-built frames are round-topped arches");
     }
-    // The frames stay where the portals were: two per long wall, at z = -7 and z = 5.
-    expect(close(pictures[0].center.x, -10.8F) && close(pictures[0].center.z, -7.0F) &&
+    // The frames stay where the portals were: two per long wall, at z = -7 and z = 5. Picture 1
+    // fills the pillar gateway's opening as measured from the model (1.785 x 4.066 m, from the
+    // floor to the lintel), 1.5 cm behind the jambs' front faces at x = -10.226.
+    expect(close(pictures[0].center.x, -10.226F - sanctum::pictureInset) && close(pictures[0].center.z, -7.0275F) &&
+               close(pictures[0].width, 1.785F) && close(pictures[0].height, 4.066F) &&
+               close(pictures[0].center.y, pictures[0].height * 0.5F) && close(pictures[0].frontOffset, 0.0F) &&
                close(pictures[1].center.x, 10.8F) && close(pictures[1].center.z, -7.0F) &&
                close(pictures[2].center.x, -10.8F) && close(pictures[2].center.z, 5.0F) &&
                close(pictures[3].center.x, 10.8F) && close(pictures[3].center.z, 5.0F),
-           "the four frames should keep the old portal positions");
+           "the four frames should keep the old portal positions; picture 1 fills the measured pillar opening");
     // The pictures come from one folder, its images sorted alphabetically (case-insensitive);
     // other files are ignored and a missing folder gives none.
     {
@@ -450,20 +460,22 @@ void locationPicturesReplaceThePortals() {
         expect(sanctum::listPortalImages(dir).empty(), "a missing portals folder should give no images");
     }
 
-    // Letterbox fit: never stretched, one side always fills the opening.
-    const sanctum::PictureFit wide = sanctum::fitPicture(1600.0F, 900.0F, 2.0F, 3.75F);
-    expect(close(wide.width, 1.0F) && close(wide.height, (2.0F / 3.75F) / (16.0F / 9.0F)),
-           "a 16:9 photo in a tall opening should fill the width with bars above and below");
-    const sanctum::PictureFit tall = sanctum::fitPicture(500.0F, 2000.0F, 2.0F, 3.75F);
-    expect(close(tall.height, 1.0F) && close(tall.width, 0.25F / (2.0F / 3.75F)),
-           "a very tall photo should fill the height with bars at the sides");
-    const sanctum::PictureFit exact = sanctum::fitPicture(400.0F, 750.0F, 2.0F, 3.75F);
-    expect(close(exact.width, 1.0F) && close(exact.height, 1.0F), "a photo with the opening's shape should fill it");
-    const sanctum::PictureFit bad = sanctum::fitPicture(0.0F, 100.0F, 2.0F, 3.0F);
-    expect(close(bad.width, 1.0F) && close(bad.height, 1.0F), "an invalid image size should fall back to filling");
-    // Aspect ratio is kept: covered width / covered height (in metres) equals the image's.
-    const float shownAspect = (wide.width * 2.0F) / (wide.height * 3.75F);
-    expect(close(shownAspect, 16.0F / 9.0F), "the shown image should keep its aspect ratio");
+    // Cover fit: the photo fills the whole opening, never stretched; the overflow is cropped.
+    const sanctum::PictureCrop wide = sanctum::coverPicture(1600.0F, 900.0F, 2.0F, 3.75F);
+    expect(close(wide.height, 1.0F) && close(wide.width, (2.0F / 3.75F) / (16.0F / 9.0F)),
+           "a 16:9 photo in a tall opening should fill the height and crop the sides");
+    const sanctum::PictureCrop tall = sanctum::coverPicture(500.0F, 2000.0F, 2.0F, 3.75F);
+    expect(close(tall.width, 1.0F) && close(tall.height, 0.25F / (2.0F / 3.75F)),
+           "a very tall photo should fill the width and crop top and bottom");
+    const sanctum::PictureCrop exact = sanctum::coverPicture(400.0F, 750.0F, 2.0F, 3.75F);
+    expect(close(exact.width, 1.0F) && close(exact.height, 1.0F), "a photo with the opening's shape should show whole");
+    const sanctum::PictureCrop bad = sanctum::coverPicture(0.0F, 100.0F, 2.0F, 3.0F);
+    expect(close(bad.width, 1.0F) && close(bad.height, 1.0F), "an invalid image size should fall back to the whole image");
+    // Aspect ratio is kept: the shown part of the image has the opening's aspect ratio.
+    const float shownAspect = (wide.width * 1600.0F) / (wide.height * 900.0F);
+    expect(close(shownAspect, 2.0F / 3.75F), "the shown part should have the opening's aspect ratio (no stretching)");
+    expect(wide.width <= 1.0F && wide.height <= 1.0F && tall.width <= 1.0F && tall.height <= 1.0F,
+           "cover never shows more than the image (no bars)");
 }
 
 bool finite(sanctum::Vec3 v) {

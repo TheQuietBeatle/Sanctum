@@ -69,5 +69,6 @@ roughness JPG; the set has no AO or height map).
 ## Portal pictures (`assets/portals`)
 
 The photos in the Relic Room's four frames are supplied by the project author
-(`doomstadt.jpg`, `images (1).jpg`, `kamar tag.jpg`; all under 2048 px, unchanged). Their
+(`doomstadt.jpg`, `images (1).jpg`, `images.jpg`, `kamar tag.jpg`; all under 2048 px,
+unchanged). Their
 original sources are not recorded here: add them before publishing the project.

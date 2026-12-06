@@ -61,10 +61,16 @@ placed by their measured bounding boxes:
   and the startup log lists which). Dropping, removing or renaming images there changes the
   frames on the next run (the folder is read from the source tree, no rebuild or code
   change); a frame left without an image shows a dark grey "location N" placeholder. Images
-  larger than 2048 px are halved at load time. Each photo is fitted
-  inside its opening without stretching (black letterbox), lit like any surface plus a faint
-  glow of its own (emissive 0.35, still fogged), with a very slow 0.002 UV shimmer
-  (`relicRoomPictures()` and `fitPicture()` in `src/SceneModels.cpp`). Only real downloaded
+  larger than 2048 px are halved at load time. Each photo is the only surface in its
+  opening and fills all of it, an arch's round top included (the panel is the opening's box,
+  1 cm into the frame, and the shader discards what lies outside the arch), 1.5 cm behind the
+  frame's front face. It covers the opening without stretching: the overflow is cropped,
+  centred, so there are no black bars (`coverPicture()`). The pillar gateway's opening (1.785
+  x 4.066 m, floor to lintel) was measured from the model's vertices. The photos are lit like
+  any surface plus a glow of their own (`RelicRoomLighting::pictureEmissive` 0.6, still
+  fogged), so they read as glowing windows, with a very slow 0.002 UV shimmer; their textures
+  use trilinear mipmaps, 16x anisotropic filtering where the driver has it, and clamp to edge
+  (`relicRoomPictures()` and `coverPicture()` in `src/SceneModels.cpp`). Only real downloaded
   models are placed: `relicRoomModels()` lists 6 (pillar frame, spell circle, rotunda,
   spellbook, the stone column altar and the carved wooden ceiling). The altar in the middle
   (blocked circle r 1.0) is the stone column with its shaft cut out, not scaled
