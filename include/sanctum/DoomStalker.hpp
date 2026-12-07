@@ -154,6 +154,7 @@ private:
     [[nodiscard]] int choosePoint(Vec3 player);
 
     DoomStalkerConfig config_;
+    float appliedStayDuration_{};
     std::mt19937 rng_;
     bool enabled_{true};
     bool pending_{false};

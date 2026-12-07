@@ -137,6 +137,9 @@ void StormSystem::update(float deltaSeconds) {
     }
 
     if (!config_.enabled) return;
+    // If horror mode tightens the schedule while the storm is waiting, let the new maximum
+    // take effect without waiting out the old, longer interval.
+    next_ = std::min(next_, config_.strikeMaxSeconds);
     next_ -= dt;
     if (next_ <= 0.0F && !striking_) {
         next_ = uniform(config_.strikeMinSeconds, config_.strikeMaxSeconds);

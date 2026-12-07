@@ -117,6 +117,7 @@ public:
     [[nodiscard]] float strikeSeconds() const { return age_; }
     [[nodiscard]] float duration() const;       // of the running (or last) strike
     [[nodiscard]] float secondsToNextStrike() const { return next_; }
+    void setSecondsToNextStrike(float seconds) { next_ = seconds > 0.0F ? seconds : 0.0F; }
     [[nodiscard]] int windowIndex() const { return window_; }
     [[nodiscard]] const std::vector<BoltSegment>& bolt() const { return bolt_; }
 

@@ -51,7 +51,8 @@ float viewDot(const DoomView& view, Vec3 target) {
 }
 
 DoomStalker::DoomStalker(DoomStalkerConfig config)
-    : config_(config), rng_(config.seed != 0 ? config.seed : std::random_device{}()) {}
+    : config_(config), appliedStayDuration_(config.stayDuration),
+      rng_(config.seed != 0 ? config.seed : std::random_device{}()) {}
 
 // Any point but the current (or last) one and never within teleportDistance of the player.
 // Points spawnMinDistance .. spawnMaxDistance away are preferred, not required: from some
@@ -129,6 +130,10 @@ void DoomStalker::update(float deltaSeconds, Vec3 player, const DoomView& /*view
     yaw_ += diff * (1.0F - std::exp(-config_.turnRate * dt));
 
     if (pending_) return;
+    // A live HorrorConfig change can shorten the current appearance immediately without
+    // overriding a voice line that legitimately extends a stay.
+    if (config_.stayDuration < appliedStayDuration_) timer_ = std::min(timer_, config_.stayDuration);
+    appliedStayDuration_ = config_.stayDuration;
     timer_ -= dt;
     if (timer_ <= 0.0F || horizontal(player, position_) < config_.teleportDistance) {
         requestTeleport();
