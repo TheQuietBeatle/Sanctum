@@ -16,6 +16,7 @@
 #include "sanctum/DoomStalker.hpp"
 #include "sanctum/Interactable.hpp"
 #include "sanctum/SceneModels.hpp"
+#include "sanctum/StormSystem.hpp"
 #include "sanctum/ViewOverlay.hpp"
 #include "Animator.hpp"
 #include "LibraryLighting.hpp"
@@ -164,10 +165,39 @@ float sunMask(vec3 P) {
     return lit;
 }
 
+// Lightning: a second directional light, in through the glazed openings of one wall (the same
+// kind of mask as the moon's). uFlashColor is black between strikes.
+uniform vec3 uFlashDir;
+uniform vec3 uFlashColor;
+uniform int uFlashWindowCount;
+uniform vec4 uFlashPlane;
+uniform vec3 uFlashU;
+uniform vec4 uFlashWindows[MAX_SUN_WINDOWS];
+
+float flashMask(vec3 P) {
+    vec3 L = normalize(uFlashDir);
+    float towardsPlane = dot(uFlashPlane.xyz, L);
+    if (abs(towardsPlane) < 1e-4) return 0.0;
+    float t = (uFlashPlane.w - dot(uFlashPlane.xyz, P)) / towardsPlane;
+    if (t < 0.0) return 0.0;
+    vec3 Q = P + L * t;
+    vec2 q = vec2(dot(Q, uFlashU), Q.y);
+    float lit = 0.0;
+    for (int i = 0; i < MAX_SUN_WINDOWS; ++i) {
+        if (i >= uFlashWindowCount) break;
+        vec2 outside = abs(q - uFlashWindows[i].xy) - uFlashWindows[i].zw;
+        lit = max(lit, 1.0 - smoothstep(-0.25, 0.25, max(outside.x, outside.y)));
+    }
+    return lit;
+}
+
 vec3 lightSurface(vec3 N, vec3 P, vec3 albedo, float rough) {
     vec3 V = normalize(uCamPos - P);
     vec3 color = uAmbient * albedo;
     color += shade(N, V, normalize(uSunDir), uSunColor * sunMask(P), albedo, rough);
+    if (dot(uFlashColor, uFlashColor) > 0.0) {
+        color += shade(N, V, normalize(uFlashDir), uFlashColor * flashMask(P), albedo, rough);
+    }
     for (int i = 0; i < uLightCount; ++i) {
         vec3 toLight = uLightPos[i] - P;
         float d = max(length(toLight), 0.0001);
@@ -341,34 +371,22 @@ uniform float uEmissive;            // per-placement glow
 uniform int uAlphaMode;             // 0 opaque, 1 mask, 2 blend
 uniform float uAlphaCutoff;
 uniform vec4 uClipPlane;            // discards where dot(xyz, world pos) > w (room cutaways)
-uniform float uDissolve;            // 0 solid .. 1 gone: fragments below a noise threshold vanish
-uniform vec3 uDissolveEdge;         // glow along the dissolving edge (linear colour * strength)
+uniform int uWindowKind;            // 0 no glass, 1 the hall's outside windows, 2 the medieval window
+uniform vec4 uWindowRect;           // kind 2: centre (z, y) and half size of its glazed opening
+uniform vec3 uWindowFlash;          // lightning behind the glass (linear colour * strength)
+uniform float uFlashAlpha;          // kind 1: see-through glass turns this opaque in a flash
+uniform float uFlashLevel;          // 0 .. 1
+uniform bool uFramesOnly;           // draw only the solid texels of a blended material
 uniform vec4 uKeepBox;              // xy = centre (world x, z), zw = half size; z <= 0: keep all
-float dissolveHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
-float dissolveNoise(vec3 p) {
-    vec3 i = floor(p);
-    vec3 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(mix(dissolveHash(i), dissolveHash(i + vec3(1, 0, 0)), f.x),
-                   mix(dissolveHash(i + vec3(0, 1, 0)), dissolveHash(i + vec3(1, 1, 0)), f.x), f.y),
-               mix(mix(dissolveHash(i + vec3(0, 0, 1)), dissolveHash(i + vec3(1, 0, 1)), f.x),
-                   mix(dissolveHash(i + vec3(0, 1, 1)), dissolveHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
-}
 void main() {
     if (dot(uClipPlane.xyz, vPos) > uClipPlane.w) discard;
     if (uKeepBox.z > 0.0 && any(greaterThan(abs(vPos.xz - uKeepBox.xy), uKeepBox.zw))) discard;
-    float dissolveEdge = 0.0;
-    if (uDissolve > 0.0) {
-        float n = dissolveNoise(vPos * 7.0) * 0.65 + dissolveNoise(vPos * 19.0) * 0.35;
-        float cut = uDissolve * 1.08 - 0.04; // 0 keeps everything, 1 removes everything
-        if (n < cut) discard;
-        dissolveEdge = 1.0 - smoothstep(0.0, 0.06, n - cut);
-    }
     vec4 base = uBaseColorFactor;
     if (uHasBaseColorMap) base *= texture(uBaseColorMap, vUV);
     base.rgb *= uTint;
     if (uAlphaMode == 1 && base.a < uAlphaCutoff) discard;
     if (uAlphaMode == 2 && base.a < 0.01) discard;
+    if (uFramesOnly && base.a < 0.9) discard;
 
     vec3 N = normalize(vNormal);
     if (!gl_FrontFacing) N = -N; // double-sided materials light their back faces too
@@ -383,8 +401,22 @@ void main() {
     rough = clamp(rough, 0.05, 1.0);
 
     vec3 color = applyFog(lightSurface(N, vPos, base.rgb, rough), vPos) + base.rgb * uEmissive;
-    color += uDissolveEdge * dissolveEdge;
-    fragColor = vec4(toDisplay(color).rgb, uAlphaMode == 2 ? base.a : 1.0);
+    float alpha = uAlphaMode == 2 ? base.a : 1.0;
+    // The hall's one blended material also glazes bookcases: only the openings that look
+    // outside flash (gallery windows, apse, north lunettes), and only their see-through texels.
+    if (uWindowKind == 1 && base.a < 0.9 &&
+        ((abs(vPos.x) > 9.1 && vPos.y > 4.5) || vPos.z > 21.0 || (vPos.z < -24.0 && vPos.y > 7.9))) {
+        color += uWindowFlash;
+        alpha = mix(alpha, max(alpha, uFlashAlpha), uFlashLevel);
+    }
+    // The medieval window is one opaque picture of a window: its glazed opening lights up,
+    // keeping the leading readable.
+    if (uWindowKind == 2) {
+        vec2 outside = abs(vPos.zy - uWindowRect.xy) - uWindowRect.zw;
+        float inside = 1.0 - smoothstep(-0.12, 0.02, max(outside.x, outside.y));
+        color += uWindowFlash * inside * (0.35 + 6.0 * dot(base.rgb, vec3(0.333)));
+    }
+    fragColor = vec4(toDisplay(color).rgb, alpha);
 }
 )";
 
@@ -528,6 +560,68 @@ void main() {
     float twinkle = 0.65 + 0.35 * sin(uTime * 2.0 + h * 40.0);
     float star = step(0.82, h) * smoothstep(0.09, 0.0, d) * twinkle;
     fragColor = vec4(pow(sky + vec3(0.9, 0.93, 1.0) * star, vec3(1.0 / 2.2)), 1.0);
+}
+)";
+
+// Rain behind a Library window: thin slanted streaks falling past, over the sky's own flash.
+constexpr const char* rainVertexShader = R"(#version 330 core
+layout(location = 0) in vec3 aPos;   // unit quad in XY, -0.5..0.5
+uniform mat4 uModel;
+uniform mat4 uView;
+uniform mat4 uProj;
+uniform vec2 uSize;                  // metres
+out vec2 vPos;                       // metres across and up the opening
+void main() {
+    vPos = (aPos.xy + 0.5) * uSize;
+    gl_Position = uProj * uView * uModel * vec4(aPos, 1.0);
+}
+)";
+
+constexpr const char* rainFragmentShader = R"(#version 330 core
+in vec2 vPos;
+out vec4 fragColor;
+uniform vec3 uColor;     // display
+uniform float uAlpha;
+uniform float uSky;      // lightning flash 0..1: the sky behind lights up
+uniform float uFall;     // metres fallen
+uniform float uExposure;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void main() {
+    float x = (vPos.x + vPos.y * 0.12) / 0.07;          // 7 cm columns, slightly slanted
+    float column = floor(x);
+    float y = (vPos.y + uFall * (0.8 + 0.4 * hash(vec2(column, 1.0)))) / 0.9 + hash(vec2(column, 2.0)) * 7.0;
+    float drop = step(0.55, hash(vec2(column, floor(y))));
+    float tail = smoothstep(0.0, 0.2, fract(y)) * (1.0 - smoothstep(0.2, 0.65, fract(y)));
+    float thin = 1.0 - smoothstep(0.05, 0.22, abs(fract(x) - 0.5));
+    vec3 c = uColor * (drop * tail * thin * uAlpha + uSky * 0.14);
+    fragColor = vec4(c * uExposure, 1.0);
+}
+)";
+
+// The lightning bolt: a white core inside a soft green glow across each segment's quad.
+constexpr const char* boltVertexShader = R"(#version 330 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec2 aData;  // across (-1..1), brightness
+uniform mat4 uView;
+uniform mat4 uProj;
+out vec2 vData;
+void main() {
+    vData = aData;
+    gl_Position = uProj * uView * vec4(aPos, 1.0);
+}
+)";
+
+constexpr const char* boltFragmentShader = R"(#version 330 core
+in vec2 vData;
+out vec4 fragColor;
+uniform vec3 uColor;     // display
+uniform vec3 uCore;
+uniform float uFlash;
+void main() {
+    float r = abs(vData.x);
+    float core = 1.0 - smoothstep(0.14, 0.3, r);
+    float glow = pow(max(1.0 - r, 0.0), 2.0);
+    fragColor = vec4((uColor * glow + uCore * core) * vData.y * uFlash, 1.0);
 }
 )";
 
@@ -738,6 +832,7 @@ struct FrameUniforms {
     GLint uLightAtten{-1};
     GLint uSpotOn{-1}, uSpotPos{-1}, uSpotDir{-1}, uSpotColor{-1}, uSpotCos{-1}, uSpotAtten{-1};
     GLint uFogColor{-1}, uFogDensity{-1}, uExposure{-1};
+    GLint uFlashDir{-1}, uFlashColor{-1}, uFlashWindowCount{-1}, uFlashPlane{-1}, uFlashU{-1}, uFlashWindows{-1};
 
     void cache(GLuint program) {
         auto loc = [program](const char* name) { return glGetUniformLocation(program, name); };
@@ -766,6 +861,12 @@ struct FrameUniforms {
         uFogColor = loc("uFogColor");
         uFogDensity = loc("uFogDensity");
         uExposure = loc("uExposure");
+        uFlashDir = loc("uFlashDir");
+        uFlashColor = loc("uFlashColor");
+        uFlashWindowCount = loc("uFlashWindowCount");
+        uFlashPlane = loc("uFlashPlane");
+        uFlashU = loc("uFlashU");
+        uFlashWindows = loc("uFlashWindows[0]");
     }
 };
 
@@ -798,6 +899,13 @@ struct FrameData {
     glm::vec3 spotAtten{1.0F, 0.0F, 0.0F};
     glm::vec3 fogColor{};
     float fogDensity{0.0F};
+    // Lightning (off by default): see uFlashDir and friends in lightingGlsl.
+    glm::vec3 flashDir{0.0F, 1.0F, 0.0F};
+    glm::vec3 flashColor{};
+    int flashWindowCount{0};
+    glm::vec4 flashPlane{1.0F, 0.0F, 0.0F, 0.0F};
+    glm::vec3 flashU{0.0F, 0.0F, 1.0F};
+    std::array<glm::vec4, 4> flashWindows{};
 };
 
 template <std::size_t N>
@@ -863,6 +971,13 @@ void applyFrame(GLuint program, const FrameUniforms& uniforms, const FrameData& 
     glUniform3fv(uniforms.uFogColor, 1, glm::value_ptr(frame.fogColor));
     glUniform1f(uniforms.uFogDensity, frame.fogDensity);
     glUniform1f(uniforms.uExposure, gExposure);
+    glUniform3fv(uniforms.uFlashDir, 1, glm::value_ptr(frame.flashDir));
+    glUniform3fv(uniforms.uFlashColor, 1, glm::value_ptr(frame.flashColor));
+    glUniform1i(uniforms.uFlashWindowCount, frame.flashWindowCount);
+    glUniform4fv(uniforms.uFlashPlane, 1, glm::value_ptr(frame.flashPlane));
+    glUniform3fv(uniforms.uFlashU, 1, glm::value_ptr(frame.flashU));
+    glUniform4fv(uniforms.uFlashWindows, static_cast<GLsizei>(frame.flashWindows.size()),
+                 glm::value_ptr(frame.flashWindows[0]));
 }
 
 struct SceneRenderer {
@@ -1029,9 +1144,13 @@ struct ModelStyle {
     float emissive{0.0F};
     bool additive{false}; // glow effects add light instead of covering what is behind
     glm::vec4 clip{0.0F, 0.0F, 0.0F, 1.0F}; // see uClipPlane; the default never clips
-    float dissolve{0.0F};                   // see uDissolve
     glm::vec4 keepBox{0.0F};                // see uKeepBox; the default keeps everything
-    glm::vec3 dissolveEdge{0.0F};           // see uDissolveEdge
+    int windowKind{0};                      // see uWindowKind and the uniforms after it
+    glm::vec4 windowRect{0.0F};
+    glm::vec3 windowFlash{0.0F};
+    float flashAlpha{0.0F};
+    float flashLevel{0.0F};
+    bool framesOnly{false};
 };
 
 // One model shader program (static or skinned vertex shader, same fragment shader).
@@ -1041,7 +1160,8 @@ struct ModelProgram {
     GLint uModel{-1}, uNormalMatrix{-1}, uBaseColorFactor{-1}, uRoughnessFactor{-1};
     GLint uTint{-1}, uEmissive{-1}, uAlphaMode{-1}, uAlphaCutoff{-1};
     GLint uHasBaseColorMap{-1}, uHasNormalMap{-1}, uHasMetalRoughMap{-1}, uClipPlane{-1};
-    GLint uBones{-1}, uDissolve{-1}, uDissolveEdge{-1}, uKeepBox{-1};
+    GLint uBones{-1}, uKeepBox{-1}, uWindowKind{-1}, uWindowRect{-1}, uWindowFlash{-1}, uFlashAlpha{-1};
+    GLint uFlashLevel{-1}, uFramesOnly{-1};
 
     void init(const char* vertexShader) {
         program = linkProgram(vertexShader, withLighting(modelFragmentMain).c_str());
@@ -1060,8 +1180,12 @@ struct ModelProgram {
         uHasMetalRoughMap = loc("uHasMetalRoughMap");
         uClipPlane = loc("uClipPlane");
         uBones = loc("uBones[0]");
-        uDissolve = loc("uDissolve");
-        uDissolveEdge = loc("uDissolveEdge");
+        uWindowKind = loc("uWindowKind");
+        uWindowRect = loc("uWindowRect");
+        uWindowFlash = loc("uWindowFlash");
+        uFlashAlpha = loc("uFlashAlpha");
+        uFlashLevel = loc("uFlashLevel");
+        uFramesOnly = loc("uFramesOnly");
         uKeepBox = loc("uKeepBox");
         glUseProgram(program);
         glUniform1i(loc("uBaseColorMap"), 0);
@@ -1131,9 +1255,9 @@ struct ModelRenderer {
         glUniform3fv(active->uTint, 1, glm::value_ptr(white));
         glUniform1f(active->uEmissive, 0.0F);
         glUniform4f(active->uClipPlane, 0.0F, 0.0F, 0.0F, 1.0F);
-        glUniform1f(active->uDissolve, 0.0F);
         glUniform4f(active->uKeepBox, 0.0F, 0.0F, 0.0F, 0.0F);
-        glUniform3f(active->uDissolveEdge, 0.0F, 0.0F, 0.0F);
+        glUniform1i(active->uWindowKind, 0);
+        glUniform1i(active->uFramesOnly, 0);
         glUniform4fv(active->uBaseColorFactor, 1, glm::value_ptr(stone.baseColorFactor));
         glUniform1f(active->uRoughnessFactor, stone.roughnessFactor);
         glUniform1i(active->uAlphaMode, 0);
@@ -1196,9 +1320,13 @@ struct ModelRenderer {
         glUniform3fv(active->uTint, 1, glm::value_ptr(style.tint));
         glUniform1f(active->uEmissive, style.emissive);
         glUniform4fv(active->uClipPlane, 1, glm::value_ptr(style.clip));
-        glUniform1f(active->uDissolve, style.dissolve);
         glUniform4fv(active->uKeepBox, 1, glm::value_ptr(style.keepBox));
-        glUniform3fv(active->uDissolveEdge, 1, glm::value_ptr(style.dissolveEdge));
+        glUniform1i(active->uWindowKind, style.windowKind);
+        glUniform4fv(active->uWindowRect, 1, glm::value_ptr(style.windowRect));
+        glUniform3fv(active->uWindowFlash, 1, glm::value_ptr(style.windowFlash));
+        glUniform1f(active->uFlashAlpha, style.flashAlpha);
+        glUniform1f(active->uFlashLevel, style.flashLevel);
+        glUniform1i(active->uFramesOnly, style.framesOnly ? 1 : 0);
         if (pass == ModelPass::Blend) {
             glBlendFunc(GL_SRC_ALPHA, style.additive ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
         }
@@ -1270,12 +1398,15 @@ glm::mat4 centerModel(const sanctum::Model& m, glm::vec3 center, float width, fl
 // dim, recolour, flare or strobe any of them at run time; everything below reads it each frame.
 sanctum::LibraryLighting gLibraryLighting = sanctum::makeLibraryLighting();
 
-// Point lights in the Library: the four candles, the green entrance light, then the green
-// halo in Doom's hand (black while he is hidden). 6 of the shader's 8 slots; the spotlight and
-// the moon have their own uniforms.
-constexpr std::size_t libraryPointLightCount = std::tuple_size_v<decltype(gLibraryLighting.candles)> + 2;
+// Point lights in the Library: the four candles, the green entrance light, the green halo in
+// Doom's hand (black while he is off), then the two bursts of his teleport (where he left and
+// where he landed). All 8 of the shader's slots; the spotlight, the moon and the lightning have
+// their own uniforms.
+constexpr std::size_t libraryPointLightCount = std::tuple_size_v<decltype(gLibraryLighting.candles)> + 4;
 // Doom's halo light this frame, set by updateDoom() (see the Doom stalker section).
 PointLight gDoomHaloLight{glm::vec3(0.0F), glm::vec3(0.0F), glm::vec3(1.0F, 0.35F, 0.9F)};
+std::array<PointLight, 2> gDoomBurstLights{PointLight{glm::vec3(0.0F), glm::vec3(0.0F)},
+                                           PointLight{glm::vec3(0.0F), glm::vec3(0.0F)}};
 static_assert(libraryPointLightCount <= 8, "the lighting shader holds at most MAX_LIGHTS = 8 point lights");
 
 // Candle flame brightness this frame (0 when the candle is off), shared by light and flame.
@@ -1297,6 +1428,8 @@ const std::array<PointLight, libraryPointLightCount>& libraryLights() {
     lights[l.candles.size()] = {e.position, sanctum::displayToLinear(e.color) * e.intensity * entrancePulse(),
                                  e.attenuation.asVec3()};
     lights[l.candles.size() + 1] = gDoomHaloLight;
+    lights[l.candles.size() + 2] = gDoomBurstLights[0];
+    lights[l.candles.size() + 3] = gDoomBurstLights[1];
     return lights;
 }
 
@@ -1322,6 +1455,47 @@ void applyLibraryLighting(FrameData& frame, bool orthographic) {
     // The fixed views look from far outside the hall (an orthographic camera tens of metres
     // away), where distance fog would hide the whole room: fog is for the perspective views.
     frame.fogDensity = orthographic ? 0.0F : l.fogDensity;
+}
+
+// The storm over the Library: all its values are in gStorm.config() (StormConfig).
+sanctum::StormSystem gStorm;
+
+// Hook for the sound teammate: thunder, called StormConfig::thunderMin..MaxSeconds after each
+// flash. Play it at once; delaySeconds says how long that was (longer = a farther strike).
+void playThunder(float delaySeconds) { static_cast<void>(delaySeconds); }
+
+glm::vec3 stormColor(const std::array<float, 3>& c) { return {c[0], c[1], c[2]}; }
+
+// The lightning light and the raised ambient, while a flash is lit. The light comes in through
+// the openings of the wall the bolt is behind.
+void applyStormLighting(FrameData& frame) {
+    const float flash = gStorm.flash();
+    if (flash <= 0.0F) return;
+    const sanctum::StormConfig& c = gStorm.config();
+    const auto& windows = sanctum::libraryStormWindows();
+    const sanctum::StormWindow& struck = windows[static_cast<std::size_t>(gStorm.windowIndex())];
+    const bool sideWall = struck.wall == sanctum::StormWall::East || struck.wall == sanctum::StormWall::West;
+    // East and west: the plane x = wall, openings in (z, y). South and north: z, in (x, y).
+    const glm::vec3 normal = sideWall ? glm::vec3(1.0F, 0.0F, 0.0F) : glm::vec3(0.0F, 0.0F, 1.0F);
+    const glm::vec3 along = sideWall ? glm::vec3(0.0F, 0.0F, 1.0F) : glm::vec3(1.0F, 0.0F, 0.0F);
+    const bool positive = struck.wall == sanctum::StormWall::East || struck.wall == sanctum::StormWall::South;
+    const float out = positive ? 1.0F : -1.0F;
+    float plane = 0.0F;
+    int count = 0;
+    for (const sanctum::StormWindow& w : windows) {
+        if (w.wall != struck.wall || count >= static_cast<int>(frame.flashWindows.size())) continue;
+        const glm::vec3 center = toGlm(w.center);
+        frame.flashWindows[static_cast<std::size_t>(count)] = {glm::dot(center, along), center.y, w.halfWidth,
+                                                               w.halfHeight};
+        plane += glm::dot(center, normal);
+        ++count;
+    }
+    frame.flashWindowCount = count;
+    frame.flashPlane = glm::vec4(normal, plane / static_cast<float>(std::max(count, 1)));
+    frame.flashU = along;
+    frame.flashDir = glm::normalize(normal * (out * c.lightOutward) + along * c.lightAlong + glm::vec3(0.0F, 1.0F, 0.0F));
+    frame.flashColor = sanctum::displayToLinear(stormColor(c.lightColor)) * c.lightIntensity * flash;
+    frame.ambient = glm::mix(frame.ambient, stormColor(c.ambient), flash);
 }
 
 // One candle: wax stick and a flame that glows with the candle's flicker.
@@ -1546,6 +1720,23 @@ void drawRelicRoomCandles() {
     }
 }
 
+// How a Library model's glass takes the lightning (the hall's windows, the medieval window).
+void styleStormGlass(ModelStyle& style, const sanctum::ModelSlot& slot) {
+    const sanctum::StormConfig& c = gStorm.config();
+    if (slot.roomShell) {
+        style.windowKind = 1;
+    } else if (slot.path == "models/stylized_medieval_window/scene.gltf") {
+        const sanctum::MoonLight& m = gLibraryLighting.moon;
+        style.windowKind = 2;
+        style.windowRect = {m.windowCenter, m.windowHalfSize};
+    } else {
+        return;
+    }
+    style.flashLevel = gStorm.flash();
+    style.windowFlash = sanctum::displayToLinear(stormColor(c.windowColor)) * c.windowEmissive * style.flashLevel;
+    style.flashAlpha = c.windowAlpha;
+}
+
 // Model matrix for a table entry (spinning entries turn with gTime).
 glm::mat4 placeSlot(const sanctum::Model& m, const sanctum::ModelSlot& slot) {
     const float yaw = glm::radians(slot.yawDegrees + slot.spinDegreesPerSecond * gTime);
@@ -1605,6 +1796,22 @@ glm::vec4 roomCutPlane(const sanctum::SceneLayout& layout, const sanctum::RoomCu
     return {0.0F, 0.0F, 0.0F, 1.0F};
 }
 
+// The solid texels (frames, mullions) of the Library's blended window materials, drawn like
+// opaque geometry so that they stand in front of the rain and the bolt outside.
+void drawLibraryWindowFrames(const sanctum::SceneLayout& layout, const sanctum::RoomCutaway& cut) {
+    const auto& slots = sanctum::libraryModels();
+    for (std::size_t i = 0; i < slots.size(); ++i) {
+        const sanctum::Model& model = models.libraryModels[i];
+        if (!slots[i].placed || !model.loaded) continue;
+        ModelStyle style;
+        if (slots[i].roomShell) style.clip = roomCutPlane(layout, cut);
+        styleStormGlass(style, slots[i]);
+        if (style.windowKind == 0) continue;
+        style.framesOnly = true;
+        models.draw(model, placeSlot(model, slots[i]), ModelPass::Blend, style);
+    }
+}
+
 // Draws the imported models of the active room. Called twice per frame: once for opaque
 // parts, then (with blending on and depth writes off) for transparent parts.
 void drawRoomModels(bool library, const sanctum::SceneLayout& layout, const sanctum::RoomCutaway& cut,
@@ -1617,6 +1824,7 @@ void drawRoomModels(bool library, const sanctum::SceneLayout& layout, const sanc
             if (slots[i].ceilingFeature && cut.hideCeiling) continue;
             ModelStyle style;
             if (slots[i].roomShell) style.clip = roomCutPlane(layout, cut);
+            styleStormGlass(style, slots[i]);
             models.draw(model, placeSlot(model, slots[i]), pass, style);
         }
         return;
@@ -1906,7 +2114,7 @@ sanctum::DoomStalker gDoom;
 // Seconds left of the green scare pulse on the screen vignette (Vignette::draw()).
 float gDoomVignettePulse = 0.0F;
 
-// Hook for the sound teammate: the scare sting when Doom is first seen in an appearance.
+// Hook for the sound teammate: the scare sting when Doom lands in view.
 void playSting() {}
 
 // His fixed pose: the right arm raised (upper arm swung forward, forearm bent up) so the halo
@@ -1972,10 +2180,13 @@ DoomRig doomRig;
 struct DoomFrame {
     glm::mat4 placement{1.0F};
     glm::vec3 halo{};
-    float flare{0.0F};      // halo brightness (0 hidden, 1 normal, up to vanishFlare)
-    float visibility{0.0F}; // 0 gone .. 1 solid
+    float flare{0.0F};     // halo brightness (0 off, 1 normal, more during a teleport burst)
+    bool present{false};
+    glm::vec3 leftHalo{};  // where the halo was before the last teleport,
+    float leftFlare{0.0F}; // flaring and dying out there
 };
 DoomFrame gDoomFrame;
+float gDoomBurst = 0.0F; // seconds left of the teleport burst
 std::size_t gDoomTarget = 0; // his entry in the Library's E registry
 
 // One registry per scene; the closest valid target in the active scene wins.
@@ -1984,13 +2195,13 @@ struct Interactions {
     sanctum::InteractableRegistry libraryTargets; // the magic book set on the reading table
 
     void init() {
-        // Doom: moved and switched on and off by updateDoom(); E makes him vanish at once.
+        // Doom: moved and switched on and off by updateDoom(); E makes him teleport.
         const sanctum::DoomStalkerConfig& c = gDoom.config();
         gDoomTarget = libraryTargets.items().size();
         libraryTargets.add({"Victor von Doom", {}, c.interactDistance, c.interactAngleDegrees, [] {
                                 std::printf("[Interact] Victor von Doom\n");
                                 std::fflush(stdout);
-                                gDoom.vanish();
+                                gDoom.requestTeleport();
                             },
                             false});
         libraryTargets.add(sanctum::makeMagicBookSetInteractable([] {
@@ -2038,12 +2249,22 @@ void printDoomSpawns() {
     }
 }
 
+// The lightning strike that carries a teleport (or the F9 debug key).
+void strikeNow() {
+    const sanctum::DoomView view = doomView();
+    gStorm.strike(view.eye, view.forward);
+}
+
 void initDoom() {
-    gDoom.onAppear = [](int point) {
-        const sanctum::DoomSpawn& d = sanctum::libraryDoomSpawns()[static_cast<std::size_t>(point)];
-        std::printf("[Doom] appears at point %d (%s), %.1f m away\n", point, d.name,
+    gDoom.onWantsTeleport = [] { strikeNow(); };
+    gDoom.onTeleport = [](int from, int to) {
+        const sanctum::DoomSpawn& d = sanctum::libraryDoomSpawns()[static_cast<std::size_t>(to)];
+        std::printf("[Doom] teleports from point %d to point %d (%s), %.1f m away\n", from, to, d.name,
                     sanctum::horizontalDistance(navigation.playerPosition(), d.position));
         std::fflush(stdout);
+        // The burst where he was: the halo as it was drawn last frame.
+        gDoomFrame.leftHalo = gDoomFrame.halo;
+        gDoomBurst = gDoom.config().burstSeconds;
     };
     gDoom.onSeen = [](int point) {
         std::printf("[Scare] Doom seen at point %d\n", point);
@@ -2051,38 +2272,46 @@ void initDoom() {
         gDoomVignettePulse = gDoom.config().vignetteSeconds;
         playSting();
     };
-    gDoom.onVanish = [](int point) {
-        std::printf("[Doom] vanishes from point %d\n", point);
-        std::fflush(stdout);
-    };
+    // He moves while the first flash of a strike is lit (only if he asked to).
+    gStorm.onFirstFlash = [] { gDoom.commitTeleport(navigation.playerPosition(), doomView()); };
+    gStorm.onThunder = [](float delaySeconds) { playThunder(delaySeconds); };
     doomRig.bind(models.doom, gDoom.config());
     printDoomSpawns();
 }
 
+// Runs the storm and the stalker (Library only) and works out this frame's Doom drawing.
 void updateDoom(float deltaSeconds) {
     static SceneId lastScene = SceneId::Library;
     const bool inLibrary = navigation.scene() == SceneId::Library && !navigation.inPortalWorld();
     if (navigation.scene() != lastScene) {
-        gDoom.hideNow(); // leaving or entering the Library: he starts over, hidden
+        gStorm.stop(); // leaving or entering the Library: no half-finished strike or teleport
+        gDoom.cancelTeleport();
+        gDoomBurst = 0.0F;
         lastScene = navigation.scene();
     }
     gDoomVignettePulse = std::max(gDoomVignettePulse - deltaSeconds, 0.0F);
+    gDoomBurst = std::max(gDoomBurst - deltaSeconds, 0.0F);
     if (inLibrary) {
-        gDoom.update(deltaSeconds, navigation.playerPosition(), doomView());
+        const sanctum::DoomView view = doomView();
+        gStorm.setViewer(view.eye, view.forward);
+        gStorm.update(deltaSeconds);
+        gDoom.update(deltaSeconds, navigation.playerPosition(), view);
     }
     const sanctum::DoomStalkerConfig& c = gDoom.config();
-    const bool present = inLibrary && gDoom.visible();
+    const bool present = inLibrary && gDoom.present();
     const Vec3 at = gDoom.position();
 
-    // Collision and E move with him and exist only while he is there.
+    // Collision and E move with him.
     navigation.setMovingObstacle(present ? std::optional<sanctum::BlockedCircle>({at, c.blockRadius}) : std::nullopt,
                                  SceneId::Library);
-    interactions.libraryTargets.place(gDoomTarget, at, present && gDoom.state() != sanctum::DoomState::Vanishing);
+    interactions.libraryTargets.place(gDoomTarget, at, present);
 
     // Placement (he faces +Z in the model: yaw + pi turns that into the stalker's facing),
     // then the halo above and in front of his palm.
-    gDoomFrame.visibility = present ? gDoom.visibility() : 0.0F;
-    gDoomFrame.flare = present ? gDoom.haloFlare() : 0.0F;
+    const float burst = (present && c.burstSeconds > 0.0F) ? gDoomBurst / c.burstSeconds : 0.0F; // 1 .. 0
+    gDoomFrame.present = present;
+    gDoomFrame.flare = present ? 1.0F + (c.burstFlare - 1.0F) * burst : 0.0F;
+    gDoomFrame.leftFlare = c.burstFlare * burst;
     const float yaw = gDoom.yawRadians();
     gDoomFrame.placement = models.doom.loaded ? standModel(models.doom, toGlm(at), c.height, yaw + pi) : glm::mat4(1.0F);
     const glm::vec3 forward(-std::sin(yaw), 0.0F, -std::cos(yaw));
@@ -2090,34 +2319,34 @@ void updateDoom(float deltaSeconds) {
                       glm::vec3(0.0F, c.haloAbovePalm, 0.0F) + forward * c.haloInFrontOfPalm;
 
     const float flicker = 1.0F + c.lightFlicker * (0.6F * std::sin(17.0F * gTime) + 0.4F * std::sin(31.0F * gTime + 1.1F));
-    const glm::vec3 color(c.haloColor[0], c.haloColor[1], c.haloColor[2]);
+    const glm::vec3 color = sanctum::displayToLinear(glm::vec3(c.haloColor[0], c.haloColor[1], c.haloColor[2]));
     gDoomHaloLight.position = gDoomFrame.halo;
-    gDoomHaloLight.color = sanctum::displayToLinear(color) * c.lightIntensity * gDoomFrame.flare * flicker;
+    gDoomHaloLight.color = present ? color * c.lightIntensity * flicker : glm::vec3(0.0F);
     gDoomHaloLight.attenuation = {c.lightAttenuation[0], c.lightAttenuation[1], c.lightAttenuation[2]};
+    const std::array<glm::vec3, 2> burstAt{gDoomFrame.leftHalo, gDoomFrame.halo};
+    for (std::size_t i = 0; i < gDoomBurstLights.size(); ++i) {
+        gDoomBurstLights[i] = {burstAt[i], color * c.burstLightIntensity * burst,
+                               {c.burstAttenuation[0], c.burstAttenuation[1], c.burstAttenuation[2]}};
+    }
 }
 
-// Doom (dissolving while he fades in or out) and the solid halo sphere in his hand. Leaves the
-// static model program bound.
+// Doom and the solid halo sphere in his hand. Leaves the static model program bound.
 void drawDoom(const FrameData& frame) {
-    if (gDoomFrame.visibility <= 0.0F && gDoomFrame.flare <= 0.0F) return;
+    if (!gDoomFrame.present) return;
     const sanctum::DoomStalkerConfig& c = gDoom.config();
-    if (models.doom.loaded && gDoomFrame.visibility > 0.0F) {
-        ModelStyle style;
-        style.dissolve = 1.0F - gDoomFrame.visibility;
-        style.dissolveEdge = sanctum::displayToLinear(glm::vec3(c.dissolveEdgeColor[0], c.dissolveEdgeColor[1],
-                                                                c.dissolveEdgeColor[2])) * c.dissolveEdgeEmissive;
+    if (models.doom.loaded) {
         if (doomRig.posed) {
             models.beginSkinned(frame, doomRig.animator.boneMatrices(), doomRig.animator.boneCount());
-            models.draw(models.doom, gDoomFrame.placement, ModelPass::Opaque, style);
+            models.draw(models.doom, gDoomFrame.placement, ModelPass::Opaque);
             models.endSkinned();
         } else {
             models.begin(frame);
-            models.draw(models.doom, gDoomFrame.placement, ModelPass::Opaque, style);
+            models.draw(models.doom, gDoomFrame.placement, ModelPass::Opaque);
         }
     }
     const glm::vec3 halo(c.haloColor[0], c.haloColor[1], c.haloColor[2]);
     renderer.begin(frame);
-    renderer.ball(gDoomFrame.halo, c.haloRadius * std::min(gDoomFrame.flare, 1.0F),
+    renderer.ball(gDoomFrame.halo, c.haloRadius,
                   {sanctum::displayToLinear(halo), 0.3F, c.haloEmissive * gDoomFrame.flare});
     models.begin(frame);
 }
@@ -2140,25 +2369,32 @@ struct DoomGlow {
         uExposure = loc("uExposure");
     }
 
+    // The glow in his hand and, during a teleport burst, the one dying where he was. Flaring
+    // glows grow as well as brighten.
     void draw(const FrameData& frame, const Mesh& quad) const {
-        if (gDoomFrame.flare <= 0.0F) return;
+        drawAt(frame, quad, gDoomFrame.halo, gDoomFrame.flare);
+        drawAt(frame, quad, gDoomFrame.leftHalo, gDoomFrame.leftFlare);
+    }
+
+    void drawAt(const FrameData& frame, const Mesh& quad, glm::vec3 center, float flare) const {
+        if (flare <= 0.0F) return;
         const sanctum::DoomStalkerConfig& c = gDoom.config();
         // Camera right and up are the first two rows of the view matrix.
         const glm::vec3 right(frame.view[0][0], frame.view[1][0], frame.view[2][0]);
         const glm::vec3 up(frame.view[0][1], frame.view[1][1], frame.view[2][1]);
         const float spin = glm::radians(c.glowSpinDegreesPerSecond) * gTime;
         const float size = c.glowSize * (1.0F + c.pulseAmount * std::sin(glm::two_pi<float>() * c.pulseHz * gTime)) *
-                           std::min(gDoomFrame.flare, 1.0F);
+                           (flare <= 1.0F ? flare : 1.0F + 0.8F * (flare - 1.0F));
         const glm::vec3 r = (std::cos(spin) * right + std::sin(spin) * up) * size;
         const glm::vec3 u = (-std::sin(spin) * right + std::cos(spin) * up) * size;
         glUseProgram(program);
-        glUniform3fv(uCenter, 1, glm::value_ptr(gDoomFrame.halo));
+        glUniform3fv(uCenter, 1, glm::value_ptr(center));
         glUniform3fv(uRight, 1, glm::value_ptr(r));
         glUniform3fv(uUp, 1, glm::value_ptr(u));
         glUniformMatrix4fv(uView, 1, GL_FALSE, glm::value_ptr(frame.view));
         glUniformMatrix4fv(uProj, 1, GL_FALSE, glm::value_ptr(frame.proj));
         glUniform3fv(uColor, 1, glm::value_ptr(sanctum::displayToLinear(glm::vec3(c.haloColor[0], c.haloColor[1], c.haloColor[2]))));
-        glUniform1f(uIntensity, c.glowIntensity * gDoomFrame.flare);
+        glUniform1f(uIntensity, c.glowIntensity * flare);
         glUniform1f(uExposure, gExposure);
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE);
@@ -2172,7 +2408,119 @@ struct DoomGlow {
 
 DoomGlow doomGlow;
 
-// The screen vignette (DoomStalkerConfig::vignetteStrength, always on) and the green scare pulse.
+// What is outside the Library windows: faint rain behind every opening and, during a flash,
+// the sky lighting up and a jagged bolt (StormSystem builds its shape). Additive, depth tested.
+struct StormRenderer {
+    GLuint rainProgram{};
+    GLuint boltProgram{};
+    GLuint boltVao{};
+    GLuint boltVbo{};
+    GLint rModel{-1}, rView{-1}, rProj{-1}, rSize{-1}, rColor{-1}, rAlpha{-1}, rSky{-1}, rFall{-1}, rExposure{-1};
+    GLint bView{-1}, bProj{-1}, bColor{-1}, bCore{-1}, bFlash{-1};
+    std::vector<float> vertices; // x, y, z, across (-1..1), brightness
+
+    void init() {
+        rainProgram = linkProgram(rainVertexShader, rainFragmentShader);
+        auto rain = [this](const char* name) { return glGetUniformLocation(rainProgram, name); };
+        rModel = rain("uModel");
+        rView = rain("uView");
+        rProj = rain("uProj");
+        rSize = rain("uSize");
+        rColor = rain("uColor");
+        rAlpha = rain("uAlpha");
+        rSky = rain("uSky");
+        rFall = rain("uFall");
+        rExposure = rain("uExposure");
+        boltProgram = linkProgram(boltVertexShader, boltFragmentShader);
+        bView = glGetUniformLocation(boltProgram, "uView");
+        bProj = glGetUniformLocation(boltProgram, "uProj");
+        bColor = glGetUniformLocation(boltProgram, "uColor");
+        bCore = glGetUniformLocation(boltProgram, "uCore");
+        bFlash = glGetUniformLocation(boltProgram, "uFlash");
+        glGenVertexArrays(1, &boltVao);
+        glGenBuffers(1, &boltVbo);
+        glBindVertexArray(boltVao);
+        glBindBuffer(GL_ARRAY_BUFFER, boltVbo);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), nullptr);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), reinterpret_cast<void*>(3 * sizeof(float)));
+        glEnableVertexAttribArray(1);
+        glBindVertexArray(0);
+        vertices.reserve(160 * 6 * 5);
+    }
+
+    void draw(const FrameData& frame, const Mesh& quad) {
+        const sanctum::StormConfig& c = gStorm.config();
+        const float flash = gStorm.flash();
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+
+        // One quad just behind each opening.
+        glUseProgram(rainProgram);
+        glUniformMatrix4fv(rView, 1, GL_FALSE, glm::value_ptr(frame.view));
+        glUniformMatrix4fv(rProj, 1, GL_FALSE, glm::value_ptr(frame.proj));
+        glUniform3fv(rColor, 1, glm::value_ptr(stormColor(c.windowColor)));
+        glUniform1f(rAlpha, glm::mix(c.rainAlpha, c.rainFlashAlpha, flash));
+        glUniform1f(rSky, flash);
+        glUniform1f(rFall, c.rainSpeed * gTime);
+        glUniform1f(rExposure, gExposure);
+        glBindVertexArray(quad.vao);
+        for (const sanctum::StormWindow& w : sanctum::libraryStormWindows()) {
+            const glm::vec3 out = toGlm(w.outward);
+            const glm::vec3 right = glm::cross(glm::vec3(0.0F, 1.0F, 0.0F), -out);
+            const glm::vec2 size(2.0F * w.halfWidth, 2.0F * w.halfHeight);
+            const glm::mat4 model(glm::vec4(right * size.x, 0.0F), glm::vec4(0.0F, size.y, 0.0F, 0.0F),
+                                  glm::vec4(-out, 0.0F), glm::vec4(toGlm(w.center) + out * 0.15F, 1.0F));
+            glUniformMatrix4fv(rModel, 1, GL_FALSE, glm::value_ptr(model));
+            glUniform2fv(rSize, 1, glm::value_ptr(size));
+            glDrawElements(GL_TRIANGLES, quad.indexCount, GL_UNSIGNED_INT, nullptr);
+        }
+
+        // The bolt: one camera-facing quad per segment, only while the flash is lit.
+        if (flash > 0.0F) {
+            vertices.clear();
+            for (const sanctum::BoltSegment& s : gStorm.bolt()) {
+                const glm::vec3 a = toGlm(s.from);
+                const glm::vec3 b = toGlm(s.to);
+                glm::vec3 side = glm::cross(b - a, frame.camPos - a);
+                const float length = glm::length(side);
+                if (length < 1e-5F) continue;
+                side *= 0.5F * c.boltWidth * s.width / length;
+                auto push = [this, &s](glm::vec3 p, float across) {
+                    vertices.insert(vertices.end(), {p.x, p.y, p.z, across, s.brightness});
+                };
+                push(a - side, -1.0F);
+                push(b - side, -1.0F);
+                push(b + side, 1.0F);
+                push(a - side, -1.0F);
+                push(b + side, 1.0F);
+                push(a + side, 1.0F);
+            }
+            glUseProgram(boltProgram);
+            glUniformMatrix4fv(bView, 1, GL_FALSE, glm::value_ptr(frame.view));
+            glUniformMatrix4fv(bProj, 1, GL_FALSE, glm::value_ptr(frame.proj));
+            glUniform3fv(bColor, 1, glm::value_ptr(stormColor(c.boltColor)));
+            glUniform3fv(bCore, 1, glm::value_ptr(stormColor(c.boltCoreColor)));
+            glUniform1f(bFlash, flash);
+            glBindVertexArray(boltVao);
+            glBindBuffer(GL_ARRAY_BUFFER, boltVbo);
+            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(vertices.size() * sizeof(float)), vertices.data(),
+                         GL_STREAM_DRAW);
+            // Overlapping segment ends take the brighter value instead of adding up into beads.
+            glBlendEquation(GL_MAX);
+            glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size() / 5));
+            glBlendEquation(GL_FUNC_ADD);
+        }
+        EffectsRenderer::endAdditive();
+    }
+};
+
+StormRenderer storm;
+
+// The screen vignette (DoomStalkerConfig::vignetteStrength, always on), the green scare pulse
+// and the fainter green flash of a lightning strike (StormConfig::vignetteStrength).
 struct Vignette {
     GLuint program{};
     GLint uStrength{-1}, uInner{-1}, uPulseColor{-1};
@@ -2192,9 +2540,12 @@ struct Vignette {
             const float t = 1.0F - gDoomVignettePulse / c.vignetteSeconds; // 0 .. 1
             pulse = t < 0.33F ? t / 0.33F : (1.0F - t) / 0.67F;
         }
-        if (c.vignetteStrength <= 0.0F && pulse <= 0.0F) return;
+        const sanctum::StormConfig& storm = gStorm.config();
+        const float flash = navigation.scene() == SceneId::Library ? gStorm.flash() : 0.0F;
+        if (c.vignetteStrength <= 0.0F && pulse <= 0.0F && flash <= 0.0F) return;
         const glm::vec3 green = glm::vec3(c.vignetteColor[0], c.vignetteColor[1], c.vignetteColor[2]) *
-                                (c.vignettePulseStrength * pulse);
+                                    (c.vignettePulseStrength * pulse) +
+                                stormColor(storm.vignetteColor) * (storm.vignetteStrength * flash);
         glUseProgram(program);
         glUniform1f(uStrength, std::clamp(c.vignetteStrength, 0.0F, 1.0F));
         glUniform1f(uInner, c.vignetteInner);
@@ -2565,6 +2916,7 @@ void renderFrame(GLFWwindow* window) {
         // candles, one moon beam, a spotlight on the reading desk, the green entrance light.
         FrameData frame = makeFrame(camera, aspect, libraryLights(), glm::vec3(0.0F), glm::vec3(0.0F));
         applyLibraryLighting(frame, camera.orthographic);
+        applyStormLighting(frame);
         // The hall model brings its own floor, walls and vaults: no code-built shell here.
         renderer.begin(frame);
         drawLibrary(cut);
@@ -2575,11 +2927,15 @@ void renderFrame(GLFWwindow* window) {
         models.begin(frame);
         drawRoomModels(true, layout, cut, ModelPass::Opaque);
         drawDoom(frame);
+        drawLibraryWindowFrames(layout, cut);
         glEnable(GL_BLEND);
         glDepthMask(GL_FALSE);
         drawRoomModels(true, layout, cut, ModelPass::Blend);
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
+        // Outside the glass, so after it: only the walls and window frames hide these. The
+        // fixed views look at the hall from outside, where there is no window to look through.
+        if (!camera.orthographic) storm.draw(frame, effects.quad);
         // The mist lies in the door bay, which the Side view cuts away.
         if (!cut.hideRightWall) effects.entranceMist(frame);
         doomGlow.draw(frame, effects.quad);
@@ -2683,17 +3039,28 @@ void onKey(GLFWwindow* window, int key, int /*scancode*/, int action, int /*mods
     case GLFW_KEY_TAB: tap(sanctum::Key::ToggleScene); break;
     case GLFW_KEY_N: tap(sanctum::Key::ReturnToNavigation); break;
     case GLFW_KEY_E: onInteractKey(); break;
-    case GLFW_KEY_F7: // debug: Doom appears now
+    case GLFW_KEY_F7: // debug: Doom teleports now
         if (navigation.scene() != SceneId::Library || navigation.inPortalWorld()) {
             std::printf("[Doom] F7: he only haunts the Library\n");
-        } else if (!gDoom.forceAppear(navigation.playerPosition(), doomView())) {
+        } else if (!gDoom.enabled()) {
             std::printf("[Doom] F7: the stalker is off (F8)\n");
+        } else {
+            gDoom.requestTeleport();
         }
         std::fflush(stdout);
         break;
     case GLFW_KEY_F8: // debug: stalker on / off
         gDoom.setEnabled(!gDoom.enabled());
         std::printf("[Doom] stalker %s\n", gDoom.enabled() ? "on" : "off");
+        std::fflush(stdout);
+        break;
+    case GLFW_KEY_F9: // debug: lightning strikes now
+        if (navigation.scene() != SceneId::Library || navigation.inPortalWorld()) {
+            std::printf("[Storm] F9: the storm is over the Library\n");
+        } else {
+            strikeNow();
+            std::printf("[Storm] F9: strike\n");
+        }
         std::fflush(stdout);
         break;
     case GLFW_KEY_LEFT_BRACKET:
@@ -2875,6 +3242,7 @@ int main(int argc, char* argv[]) {
     relicShell.build();                 // Relic Room walls, niches, windows, arches
     effects.init();                     // night-sky and entrance-mist shaders
     doomGlow.init();                    // Doom's halo glow shader
+    storm.init();                       // rain and lightning bolt outside the Library windows
     vignette.init();                    // screen vignette (and Doom's green scare pulse)
     initDoom();                         // Doom's raised-arm pose, events, spawn list
     pictures.init();                    // location pictures (or "location N" placeholders)

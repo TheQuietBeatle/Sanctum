@@ -6,6 +6,7 @@ add_library(sanctum_navigation
     src/NavigationController.cpp
     src/ViewOverlay.cpp
     src/DoomStalker.cpp
+    src/StormSystem.cpp
     src/Interactable.cpp
     src/SceneModels.cpp
     src/CaveCeiling.cpp

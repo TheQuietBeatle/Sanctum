@@ -1,6 +1,7 @@
 #include "sanctum/NavigationController.hpp"
 #include "sanctum/CaveCeiling.hpp"
 #include "sanctum/DoomStalker.hpp"
+#include "sanctum/StormSystem.hpp"
 #include "sanctum/Interactable.hpp"
 #include "sanctum/SceneModels.hpp"
 #include "sanctum/ViewOverlay.hpp"
@@ -634,7 +635,7 @@ void modelTablesHaveNoRepeats() {
            "the torch flame should be about 2 m up");
 }
 
-// Victor von Doom: spawn points and the stalker's state machine.
+// Victor von Doom: spawn points and the teleporting stalker.
 void doomStalkerWorks() {
     const sanctum::SceneLayout& library = sanctum::NavigationController::layoutFor(sanctum::SceneId::Library);
     const auto& spawns = sanctum::libraryDoomSpawns();
@@ -661,68 +662,104 @@ void doomStalkerWorks() {
     sanctum::DoomStalkerConfig config;
     config.seed = 1234;
     sanctum::DoomStalker doom(config);
+    int wants = 0;
+    int moves = 0;
     int seen = 0;
-    int lastSeen = -1;
-    doom.onSeen = [&](int point) { ++seen; lastSeen = point; };
-    expect(doom.state() == sanctum::DoomState::Hidden && doom.hiddenSecondsLeft() >= 20.0F &&
-               doom.hiddenSecondsLeft() <= 45.0F,
-           "Doom should start hidden for 20-45 s");
+    doom.onWantsTeleport = [&] { ++wants; };
+    doom.onTeleport = [&](int from, int to) {
+        ++moves;
+        expect(from != to, "he should never land on the point he left");
+    };
+    doom.onSeen = [&](int) { ++seen; };
 
-    // The player in the middle of the hall looking north (-Z): he must appear behind or beside,
-    // 5-14 m away, out of view.
+    // The player in the middle of the hall looking north (-Z). The first update places him.
     const sanctum::Vec3 player{0.0F, 0.0F, -5.0F};
     const sanctum::DoomView lookNorth{{0.0F, 1.7F, -5.0F}, {0.0F, 0.0F, -1.0F}};
-    for (int i = 0; i < 46 * 60 && doom.state() == sanctum::DoomState::Hidden; ++i) doom.update(1.0F / 60.0F, player, lookNorth);
-    expect(doom.state() == sanctum::DoomState::Appearing, "Doom should appear after his hidden time");
-    const sanctum::Vec3 at = doom.position();
-    const float d = sanctum::horizontalDistance(player, at);
-    expect(d >= 5.0F && d <= 14.0F, "Doom should appear 5-14 m from the player");
-    expect(sanctum::viewDot(lookNorth, {at.x, at.y + 1.4F, at.z}) < 0.3F, "Doom should appear out of the player's view");
+    const sanctum::DoomView lookUp{{0.0F, 1.7F, -5.0F}, {0.0F, 1.0F, 0.0F}};
+    expect(!doom.present(), "he is nowhere before the first update");
+    doom.update(1.0F / 60.0F, player, lookUp);
+    expect(doom.present() && doom.spawnIndex() >= 0, "he should be present from the first update");
+    expect(doom.secondsToTeleport() >= 5.0F && doom.secondsToTeleport() <= 10.0F, "he should wait 5-10 s");
+
+    // Left alone, he asks to move after 5-10 s and moves only when the request is answered.
+    int frames = 0;
+    while (wants == 0 && frames < 11 * 60) {
+        doom.update(1.0F / 60.0F, player, lookUp);
+        ++frames;
+    }
+    expect(wants == 1 && frames >= 5 * 60 - 1 && frames <= 10 * 60 + 1, "he should ask to teleport after 5-10 s");
     const int first = doom.spawnIndex();
+    for (int i = 0; i < 30; ++i) doom.update(1.0F / 60.0F, player, lookUp);
+    expect(wants == 1 && moves == 0 && doom.spawnIndex() == first && doom.present(),
+           "he should stay put, and ask only once, until the strike moves him");
+    expect(doom.commitTeleport(player, lookUp) && moves == 1 && doom.spawnIndex() != first,
+           "the strike should move him to another point");
+    expect(!doom.commitTeleport(player, lookUp) && moves == 1, "a strike he did not ask for should not move him");
+    expect(seen == 0, "landing out of view should not fire the scare");
 
-    // Appearing lasts 0.6 s (fading in), then he watches and turns to face the player.
-    for (int i = 0; i < 18; ++i) doom.update(1.0F / 60.0F, player, lookNorth); // 0.3 s
-    expect(doom.visibility() > 0.4F && doom.visibility() < 0.6F, "he should be half faded in after 0.3 s");
-    for (int i = 0; i < 19; ++i) doom.update(1.0F / 60.0F, player, lookNorth);
-    expect(doom.state() == sanctum::DoomState::Watching, "after 0.6 s he should be watching");
-    for (int i = 0; i < 120; ++i) doom.update(1.0F / 60.0F, player, lookNorth);
-    const float facing = std::atan2(-(player.x - at.x), -(player.z - at.z));
-    expect(std::abs(std::remainder(doom.yawRadians() - facing, 6.2831853F)) < 0.05F, "he should turn to face the player");
-    expect(seen == 0, "he has not been seen while out of view");
+    // Many teleports: always present, never the same point twice, never within 3 m, mostly
+    // 5-14 m, in view or not. (Looking west, so some landings are in view.)
+    const sanctum::DoomView lookWest{{0.0F, 1.7F, -5.0F}, {-1.0F, 0.0F, 0.0F}};
+    int preferred = 0;
+    std::array<int, sanctum::libraryDoomSpawnCount> visits{};
+    int last = doom.spawnIndex();
+    for (int i = 0; i < 200; ++i) {
+        doom.requestTeleport();
+        doom.commitTeleport(player, lookWest);
+        const float d = sanctum::horizontalDistance(player, doom.position());
+        expect(doom.present() && doom.spawnIndex() != last, "every teleport should go somewhere new");
+        expect(d >= 3.0F, "he should never land within 3 m of the player");
+        if (d >= 5.0F && d <= 14.0F) ++preferred;
+        ++visits[static_cast<std::size_t>(doom.spawnIndex())];
+        const float facing = std::atan2(-(player.x - doom.position().x), -(player.z - doom.position().z));
+        expect(std::abs(std::remainder(doom.yawRadians() - facing, 6.2831853F)) < 0.01F, "he should land facing the player");
+        last = doom.spawnIndex();
+    }
+    // Only 2 of the 8 points are 5-14 m from here: favoured, but not the only ones used.
+    expect(preferred >= 70, "points 5-14 m away should be preferred");
+    expect(std::count(visits.begin(), visits.end(), 0) == 0, "he should not just swap between the two nearest points");
+    expect(seen > 0 && seen < 200, "the scare should fire for the landings in view, and only those");
 
-    // Turning to look straight at him fires the scare once, and 1.5 s of staring makes him vanish.
+    // He keeps turning to face a player who walks round him.
+    const sanctum::Vec3 moved{player.x + 3.0F, 0.0F, player.z - 6.0F};
+    if (sanctum::horizontalDistance(moved, doom.position()) >= 3.0F) {
+        for (int i = 0; i < 120; ++i) doom.update(1.0F / 60.0F, moved, lookUp);
+        const float facing = std::atan2(-(moved.x - doom.position().x), -(moved.z - doom.position().z));
+        expect(std::abs(std::remainder(doom.yawRadians() - facing, 6.2831853F)) < 0.05F, "he should turn to face the player");
+    }
+    doom.commitTeleport(player, lookUp);
+
+    // 1.5 s of staring makes him ask.
+    doom.requestTeleport();
+    doom.commitTeleport(player, lookUp);
     const sanctum::Vec3 eye{0.0F, 1.7F, -5.0F};
-    const sanctum::Vec3 chest{at.x, at.y + 1.4F, at.z};
+    const sanctum::Vec3 chest{doom.position().x, doom.position().y + 1.4F, doom.position().z};
     const float len = std::sqrt((chest.x - eye.x) * (chest.x - eye.x) + (chest.y - eye.y) * (chest.y - eye.y) +
                                 (chest.z - eye.z) * (chest.z - eye.z));
     const sanctum::DoomView stare{eye, {(chest.x - eye.x) / len, (chest.y - eye.y) / len, (chest.z - eye.z) / len}};
-    for (int i = 0; i < 60; ++i) doom.update(1.0F / 60.0F, player, stare);
-    expect(seen == 1 && lastSeen == first, "the scare event should fire once, the first time he is in view");
-    expect(doom.state() == sanctum::DoomState::Watching, "one second of staring is not enough");
-    for (int i = 0; i < 40; ++i) doom.update(1.0F / 60.0F, player, stare);
-    expect(doom.state() == sanctum::DoomState::Vanishing, "1.5 s of staring should make him vanish");
-    expect(doom.haloFlare() > 1.0F, "the halo should flare as he vanishes");
-    for (int i = 0; i < 30; ++i) doom.update(1.0F / 60.0F, player, stare);
-    expect(doom.state() == sanctum::DoomState::Hidden && seen == 1, "after 0.4 s he is gone, the scare fired once");
+    wants = 0;
+    for (int i = 0; i < 80; ++i) doom.update(1.0F / 60.0F, player, stare);
+    expect(wants == 0, "1.3 s of staring is not enough");
+    for (int i = 0; i < 20; ++i) doom.update(1.0F / 60.0F, player, stare);
+    expect(wants == 1, "1.5 s of staring should make him teleport");
+    doom.commitTeleport(player, lookUp);
 
-    // Never twice in a row at the same point; walking up to him (3 m) or E makes him vanish;
-    // after 8 s he leaves on his own.
-    expect(doom.forceAppear(player, lookNorth) && doom.spawnIndex() != first, "F7 should pick a different point");
-    for (int i = 0; i < 42; ++i) doom.update(1.0F / 60.0F, player, lookNorth);
+    // Coming within 3 m makes him ask at once, and he lands at least 3 m away.
     const sanctum::Vec3 near{doom.position().x + 2.0F, 0.0F, doom.position().z};
-    doom.update(1.0F / 60.0F, near, lookNorth);
-    expect(doom.state() == sanctum::DoomState::Vanishing, "coming within 3 m should make him vanish");
-    doom.forceAppear(player, lookNorth);
-    doom.vanish();
-    expect(doom.state() == sanctum::DoomState::Vanishing, "E (vanish()) should make him vanish at once");
-    doom.forceAppear(player, lookNorth);
-    for (int i = 0; i < 9 * 60; ++i) doom.update(1.0F / 60.0F, player, lookNorth);
-    expect(doom.state() == sanctum::DoomState::Hidden, "he should leave on his own after 8 s");
+    wants = 0;
+    doom.update(1.0F / 60.0F, near, lookUp);
+    expect(wants == 1, "coming within 3 m should make him teleport");
+    doom.commitTeleport(near, lookUp);
+    expect(sanctum::horizontalDistance(near, doom.position()) >= 3.0F, "he should never land within 3 m of the player");
+    expect(config.interactDistance > config.teleportDistance, "E must reach him from outside the 3 m circle");
 
+    // F8 off and on.
+    const int before = doom.spawnIndex();
     doom.setEnabled(false);
-    expect(!doom.forceAppear(player, lookNorth) && doom.state() == sanctum::DoomState::Hidden,
-           "F8 off: he should not appear");
+    expect(!doom.present() && !doom.requestTeleport(), "F8 off: he is gone and does not teleport");
     doom.setEnabled(true);
+    doom.update(1.0F / 60.0F, player, lookUp);
+    expect(doom.present() && doom.spawnIndex() != before, "F8 on: he is back, at another point");
 
     // His moving obstacle pushes the player out, only in the Library.
     // The Library spawn faces -X: put him 1.2 m ahead and walk into him for 0.5 s (1.5 m).
@@ -735,7 +772,7 @@ void doomStalkerWorks() {
                sanctum::horizontalDistance(navigation.playerPosition(), doomAt) >= 0.869F,
            "the player should walk up to Doom but be kept out of his blocked circle");
     navigation.setMovingObstacle(std::nullopt, sanctum::SceneId::Library);
-    expect(!navigation.movingObstacle().has_value(), "the obstacle should go when he vanishes");
+    expect(!navigation.movingObstacle().has_value(), "the obstacle should go when he is switched off");
 
     // His E target only works while it is enabled.
     sanctum::InteractableRegistry registry;
@@ -744,6 +781,99 @@ void doomStalkerWorks() {
     expect(!registry.interact({0.0F, 0.0F, 0.0F}, 0.0F), "a disabled target should not be usable");
     registry.place(0, {0.0F, 0.0F, -1.5F}, true);
     expect(registry.interact({0.0F, 0.0F, 0.0F}, 0.0F) && used == 1, "an enabled target in range and in view should be usable");
+}
+
+// The green lightning storm: strike timing, the shape of the flashes, the events and the bolt.
+void stormWorks() {
+    const float step = 0.005F;
+    sanctum::StormConfig config;
+    config.seed = 99;
+    config.thirdFlashChance = 0.0F;
+    sanctum::StormSystem storm(config);
+    int flashes = 0;
+    std::vector<float> thunder;
+    storm.onFirstFlash = [&] {
+        ++flashes;
+        expect(storm.flash() == 1.0F, "the first-flash event should fire while the flash is lit");
+    };
+    storm.onThunder = [&](float delay) { thunder.push_back(delay); };
+    const sanctum::Vec3 eye{0.0F, 1.7F, -5.0F};
+    const sanctum::Vec3 east{0.9F, 0.436F, 0.0F};
+
+    expect(storm.flash() == 0.0F && storm.secondsToNextStrike() >= 6.0F && storm.secondsToNextStrike() <= 15.0F,
+           "the storm starts dark, its first strike 6-15 s away");
+    storm.setViewer(eye, east);
+    float waited = 0.0F;
+    while (!storm.striking() && waited < 16.0F) {
+        storm.update(step);
+        waited += step;
+    }
+    expect(storm.striking() && waited >= 5.99F && waited <= 15.01F, "a random strike should come after 6-15 s");
+
+    // On 60 ms, off 80 ms, on 120 ms, then a fade, dark again by 0.4 s.
+    storm.config().enabled = false;
+    storm.strike(eye, east);
+    const auto at = [&](float seconds) {
+        while (storm.striking() && storm.strikeSeconds() + step * 0.5F < seconds) storm.update(step);
+        return storm.flash();
+    };
+    expect(at(0.0F) == 1.0F && at(0.045F) == 1.0F, "the first flash should be lit");
+    expect(at(0.10F) == 0.0F, "then dark");
+    expect(at(0.20F) == 1.0F, "then lit again");
+    const float fading = at(0.32F);
+    expect(fading > 0.0F && fading < 1.0F, "then fading");
+    for (int i = 0; i < 40; ++i) storm.update(step);
+    expect(!storm.striking() && storm.flash() == 0.0F, "the room should be dark again after the strike");
+    expect(storm.flashCount() == 2, "two flashes without the third flicker");
+
+    // A long frame must not skip the first flash.
+    flashes = 0;
+    storm.strike(eye, east);
+    storm.update(0.1F);
+    expect(flashes == 1 && storm.flash() == 1.0F, "a slow frame should still show the first flash when the event fires");
+
+    // Thunder 0.5-2.5 s after each strike.
+    storm.stop();
+    thunder.clear();
+    storm.strike(eye, east);
+    float t = 0.0F;
+    while (thunder.empty() && t < 3.0F) {
+        storm.update(step);
+        t += step;
+    }
+    expect(thunder.size() == 1 && thunder[0] >= 0.5F && thunder[0] <= 2.5F && std::abs(t - thunder[0]) < 0.02F,
+           "playThunder should be called 0.5-2.5 s after the flash, with that delay");
+
+    // The bolt: behind a window in view, from the sky to the ground, a new shape each time.
+    const sanctum::StormWindow& w = sanctum::libraryStormWindows()[static_cast<std::size_t>(storm.windowIndex())];
+    expect(w.wall == sanctum::StormWall::East, "looking east, the bolt should be behind an east window");
+    expect(storm.bolt().size() >= 64 + 2 * 8 && storm.bolt().size() <= 64 + 3 * 8,
+           "6 levels of midpoint displacement plus 2-3 branches");
+    float top = 0.0F;
+    float bottom = 100.0F;
+    for (const sanctum::BoltSegment& s : storm.bolt()) {
+        expect(s.from.x > w.center.x + 0.5F && s.to.x > w.center.x + 0.5F, "the whole bolt should be outside the wall");
+        top = std::max(top, s.from.y);
+        bottom = std::min(bottom, s.to.y);
+    }
+    expect(top > 12.0F && bottom < 0.1F, "the bolt should reach from the sky to the ground");
+    const sanctum::Vec3 kink = storm.bolt().front().to;
+    storm.strike(eye, east);
+    expect(storm.bolt().front().to.x != kink.x || storm.bolt().front().to.z != kink.z, "each strike has a new bolt");
+
+    // A strike carries Doom's teleport.
+    sanctum::DoomStalker doom;
+    const sanctum::DoomView view{eye, east};
+    doom.update(step, eye, view);
+    const int from = doom.spawnIndex();
+    doom.onWantsTeleport = [&] { storm.strike(eye, east); };
+    storm.onFirstFlash = [&] { doom.commitTeleport(eye, view); };
+    storm.stop();
+    doom.requestTeleport();
+    expect(storm.striking() && doom.spawnIndex() == from, "a teleport should start a strike before he moves");
+    for (int i = 0; i < 10; ++i) storm.update(step);
+    expect(doom.spawnIndex() != from && storm.strikeSeconds() < 0.06F + step,
+           "he should move during the first flash");
 }
 
 void libraryHallLayoutAndObstaclesWork() {
@@ -1215,6 +1345,7 @@ int main() {
     locationPicturesReplaceThePortals();
     modelTablesHaveNoRepeats();
     doomStalkerWorks();
+    stormWorks();
     libraryHallLayoutAndObstaclesWork();
     everySceneWorksInEveryView();
     invalidLayoutsAndInvertedClampsAreCaught();

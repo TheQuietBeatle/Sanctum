@@ -28,20 +28,28 @@ placed by their measured bounding boxes:
   sits on the flame); the medieval window (3.6 m tall) is on the east wall at gallery level
   (x 8.66, z 3, sill 5.4 m), and the moonlight comes in through it.
   **Victor von Doom stalks the Library** (`DoomStalker`, `include/sanctum/DoomStalker.hpp`):
-  hidden for 20-45 s, he fades in (a dissolve with a green edge, 0.6 s) at one of 8 hand-picked
-  spawn points (`libraryDoomSpawns()`, printed at startup) that is 5-14 m away, out of the
-  player's view (dot(camera forward, to him) < 0.3) and not his last one; he turns to face the
-  player and holds up a green halo in his right hand (an emissive sphere, a pulsing, rotating
-  additive glow and a flickering green point light that lights him and the shelves around
-  him); he vanishes (halo flare, then fade, 0.4 s) when stared at for 1.5 s, approached within
-  3 m, after 8 s, or with E. The first time he is in view in an appearance logs
-  `[Scare] Doom seen at point N`, calls `playSting()` (an empty hook for sound) and pulses
-  the screen vignette's edges green for 0.6 s. The vignette (darkened edges, strength 0.35)
-  is always on, in both scenes; its strength and the pulse are in `DoomStalkerConfig`
-  (`vignetteStrength`, `vignetteInner`, `vignetteColor`, `vignetteSeconds`,
-  `vignettePulseStrength`). His blocked circle (r 0.87) and E target exist only while he is
-  there. F7 makes him appear now, F8 turns him on and off. Every timing, distance and colour
-  is in `DoomStalkerConfig`.
+  he is always at one of 8 hand-picked spawn points (`libraryDoomSpawns()`, printed at startup),
+  turned to the player and holding up a green halo in his right hand (an emissive sphere, a
+  pulsing, rotating additive glow and a flickering green point light). He teleports to another
+  point every 5-10 s, or at once when stared at for 1.5 s, approached within 3 m or targeted
+  with E (reach 6 m). Each teleport rides a lightning strike: he moves during its first flash,
+  with a 0.3 s green light burst and halo flare both where he left and where he landed. Points
+  5-14 m from the player are 8 times likelier than the rest, in view or not; never the same
+  point twice running and never within 3 m. Landing on screen logs `[Scare] Doom seen at point
+  N`, calls `playSting()` (an empty hook for sound) and pulses the screen vignette's edges green
+  for 0.6 s. The vignette (darkened edges, strength 0.35) is always on, in both scenes. His
+  blocked circle (r 0.87) and E target move with him. F7 makes him teleport now, F8 turns him on
+  and off. Every timing, distance and colour is in `DoomStalkerConfig`.
+  **A green lightning storm** (`StormSystem`, `include/sanctum/StormSystem.hpp`) breaks over the
+  Library: strikes of its own every 6-15 s, besides the ones carrying Doom's teleports. A strike
+  is 2-3 flashes in about 0.4 s (on 60 ms, off 80 ms, on 120 ms, fade). While lit, a green
+  directional light (up to 2.5) comes in steeply through the windows of one wall, ambient rises
+  to about 0.06, the outside windows and the medieval window glow green-white, the screen edges
+  tint faintly and a new jagged bolt (midpoint displacement, 6 levels, 2-3 branches) shows
+  behind a window the player is looking towards. Faint rain falls past the windows. The bolt and
+  rain are drawn in the perspective views only. `playThunder(delaySeconds)` (an empty hook for
+  sound) is called 0.5-2.5 s after each strike: play it at once, the argument is how long it
+  took. F9 forces a strike. Every value is in `StormConfig`.
   Lighting is dark and horror-like, and every value lives in one `LibraryLighting` struct
   (`src/LibraryLighting.hpp`, mutable at run time as `gLibraryLighting` for horror mode):
   near-black ambient and exponential fog, four flickering candles (reading table, candelabra
@@ -137,7 +145,7 @@ Configure with `-DSANCTUM_BUILD_DEMO=OFF` to build only the library and tests.
 | 4, F4, or Perspective button | Enter Perspective; activate again to toggle first-/third-person |
 | Tab or room buttons | Switch between Library and Relic Room |
 | E | Interact with the closest target in range and in view (the spellbook, the magic book set, Victor von Doom) |
-| F7 / F8 | Debug: Doom appears now / the Doom stalker on or off (Library) |
+| F7 / F8 / F9 | Debug: Doom teleports now / the Doom stalker on or off / lightning strikes now (Library) |
 | N | Return to normal third-person navigation; Esc closes the demo |
 | [ and ] | Lower / raise exposure (default 1.00, shown in the status line) |
 

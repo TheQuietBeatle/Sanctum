@@ -39,16 +39,6 @@ const std::array<DoomSpawn, libraryDoomSpawnCount>& libraryDoomSpawns() {
     return spawns;
 }
 
-const char* doomStateName(DoomState state) {
-    switch (state) {
-    case DoomState::Hidden: return "hidden";
-    case DoomState::Appearing: return "appearing";
-    case DoomState::Watching: return "watching";
-    case DoomState::Vanishing: return "vanishing";
-    }
-    return "hidden";
-}
-
 float viewDot(const DoomView& view, Vec3 target) {
     const float dx = target.x - view.eye.x;
     const float dy = target.y - view.eye.y;
@@ -61,159 +51,86 @@ float viewDot(const DoomView& view, Vec3 target) {
 }
 
 DoomStalker::DoomStalker(DoomStalkerConfig config)
-    : config_(config), rng_(config.seed != 0 ? config.seed : std::random_device{}()) {
-    startHidden();
-}
+    : config_(config), rng_(config.seed != 0 ? config.seed : std::random_device{}()) {}
 
-void DoomStalker::startHidden() {
-    state_ = DoomState::Hidden;
-    std::uniform_real_distribution<float> hidden(config_.hiddenMinSeconds,
-                                                 std::max(config_.hiddenMinSeconds, config_.hiddenMaxSeconds));
-    timer_ = hidden(rng_);
-    stare_ = 0.0F;
-    seen_ = false;
-    spawn_ = -1;
-}
-
-float DoomStalker::yawTowards(Vec3 player) const { return yawFacing(position_, player); }
-
-bool DoomStalker::qualifies(std::size_t index, Vec3 player, const DoomView& view, bool checkDistance,
-                            bool checkView) const {
-    const DoomSpawn& s = libraryDoomSpawns()[index];
-    if (static_cast<int>(index) == lastSpawn_) return false;
-    if (checkDistance) {
-        const float d = horizontal(player, s.position);
-        if (d < config_.spawnMinDistance || d > config_.spawnMaxDistance) return false;
-    }
-    if (checkView) {
-        const Vec3 chest{s.position.x, s.position.y + config_.chestHeight, s.position.z};
-        if (viewDot(view, chest) >= config_.hiddenViewDot) return false;
-    }
-    return true;
-}
-
-bool DoomStalker::appearAt(Vec3 player, const DoomView& view, bool checkDistance, bool checkView) {
-    std::array<int, libraryDoomSpawnCount> candidates{};
-    std::size_t count = 0;
+// Any point but the current (or last) one and never within teleportDistance of the player.
+// Points spawnMinDistance .. spawnMaxDistance away are preferred, not required: from some
+// places only two qualify, and he would just swap between them.
+int DoomStalker::choosePoint(Vec3 player) {
+    std::array<float, libraryDoomSpawnCount> weights{};
+    float total = 0.0F;
     for (std::size_t i = 0; i < libraryDoomSpawnCount; ++i) {
-        if (qualifies(i, player, view, checkDistance, checkView)) candidates[count++] = static_cast<int>(i);
+        if (static_cast<int>(i) == lastSpawn_) continue;
+        const float d = horizontal(player, libraryDoomSpawns()[i].position);
+        if (d < config_.teleportDistance) continue;
+        const bool preferred = d >= config_.spawnMinDistance && d <= config_.spawnMaxDistance;
+        weights[i] = preferred ? config_.preferredWeight : 1.0F;
+        total += weights[i];
     }
-    if (count == 0) return false;
-    std::uniform_int_distribution<std::size_t> pick(0, count - 1);
-    spawn_ = candidates[pick(rng_)];
-    lastSpawn_ = spawn_;
-    const DoomSpawn& s = libraryDoomSpawns()[static_cast<std::size_t>(spawn_)];
-    position_ = s.position;
-    yaw_ = s.yawRadians;
-    state_ = DoomState::Appearing;
-    timer_ = 0.0F;
+    if (total <= 0.0F) return -1;
+    std::discrete_distribution<int> pick(weights.begin(), weights.end());
+    return pick(rng_);
+}
+
+void DoomStalker::placeSomewhere(Vec3 player) {
+    const int point = choosePoint(player);
+    std::uniform_real_distribution<float> wait(config_.teleportMinSeconds,
+                                               std::max(config_.teleportMinSeconds, config_.teleportMaxSeconds));
+    timer_ = wait(rng_);
     stare_ = 0.0F;
-    seen_ = false;
-    if (onAppear) onAppear(spawn_);
+    pending_ = false;
+    if (point < 0) return;
+    spawn_ = point;
+    lastSpawn_ = point;
+    position_ = libraryDoomSpawns()[static_cast<std::size_t>(point)].position;
+    yaw_ = yawFacing(position_, player);
+}
+
+bool DoomStalker::requestTeleport() {
+    if (!present() || pending_) return false;
+    pending_ = true;
+    stare_ = 0.0F;
+    if (onWantsTeleport) onWantsTeleport();
     return true;
 }
 
-bool DoomStalker::forceAppear(Vec3 player, const DoomView& view) {
-    if (!enabled_) return false;
-    if (state_ != DoomState::Hidden) {
-        state_ = DoomState::Hidden; // restart at a new point
-        spawn_ = -1;
-    }
-    if (appearAt(player, view, true, true) || appearAt(player, view, false, true) ||
-        appearAt(player, view, false, false)) {
-        return true;
-    }
-    startHidden();
-    return false;
+bool DoomStalker::commitTeleport(Vec3 player, const DoomView& view) {
+    if (!present() || !pending_) return false;
+    const int from = spawn_;
+    placeSomewhere(player);
+    if (spawn_ == from) return false;
+    if (onTeleport) onTeleport(from, spawn_);
+    const Vec3 chest{position_.x, position_.y + config_.chestHeight, position_.z};
+    if (viewDot(view, chest) >= config_.seenViewDot && onSeen) onSeen(spawn_);
+    return true;
 }
-
-void DoomStalker::vanish() {
-    if (state_ == DoomState::Appearing || state_ == DoomState::Watching) {
-        state_ = DoomState::Vanishing;
-        timer_ = 0.0F;
-        if (onVanish) onVanish(spawn_);
-    }
-}
-
-void DoomStalker::hideNow() { startHidden(); }
 
 void DoomStalker::setEnabled(bool enabled) {
     enabled_ = enabled;
-    startHidden();
-}
-
-float DoomStalker::visibility() const {
-    switch (state_) {
-    case DoomState::Hidden: return 0.0F;
-    case DoomState::Appearing: return std::clamp(timer_ / std::max(config_.appearSeconds, 1e-3F), 0.0F, 1.0F);
-    case DoomState::Watching: return 1.0F;
-    case DoomState::Vanishing: {
-        const float fade = std::max(config_.vanishSeconds - config_.vanishFlareSeconds, 1e-3F);
-        return std::clamp(1.0F - (timer_ - config_.vanishFlareSeconds) / fade, 0.0F, 1.0F);
-    }
-    }
-    return 0.0F;
-}
-
-float DoomStalker::haloFlare() const {
-    switch (state_) {
-    case DoomState::Hidden: return 0.0F;
-    case DoomState::Appearing: return visibility();
-    case DoomState::Watching: return 1.0F;
-    case DoomState::Vanishing:
-        if (timer_ < config_.vanishFlareSeconds) {
-            return 1.0F + (config_.vanishFlare - 1.0F) * timer_ / std::max(config_.vanishFlareSeconds, 1e-3F);
-        }
-        return config_.vanishFlare * visibility();
-    }
-    return 0.0F;
+    pending_ = false;
+    spawn_ = -1; // the next update() places him again, somewhere new
 }
 
 void DoomStalker::update(float deltaSeconds, Vec3 player, const DoomView& view) {
     if (!std::isfinite(deltaSeconds) || deltaSeconds <= 0.0F) return;
     if (!enabled_) return;
     const float dt = std::min(deltaSeconds, 0.1F);
-
-    if (state_ == DoomState::Hidden) {
-        timer_ -= dt;
-        if (timer_ <= 0.0F && !appearAt(player, view, true, true)) {
-            timer_ = config_.retrySeconds;
-        }
+    if (spawn_ < 0) {
+        placeSomewhere(player);
         return;
     }
 
-    timer_ += dt;
     // Turn towards the player (yaw only), smoothly along the shorter way.
-    float diff = yawTowards(player) - yaw_;
-    diff = std::remainder(diff, 2.0F * pi);
+    const float diff = std::remainder(yawFacing(position_, player) - yaw_, 2.0F * pi);
     yaw_ += diff * (1.0F - std::exp(-config_.turnRate * dt));
 
+    if (pending_) return;
     const Vec3 chest{position_.x, position_.y + config_.chestHeight, position_.z};
-    const float dot = viewDot(view, chest);
-    if ((state_ == DoomState::Appearing || state_ == DoomState::Watching) && !seen_ && dot >= config_.seenViewDot) {
-        seen_ = true;
-        if (onSeen) onSeen(spawn_);
-    }
-
-    switch (state_) {
-    case DoomState::Appearing:
-        if (timer_ >= config_.appearSeconds) {
-            state_ = DoomState::Watching;
-            timer_ = 0.0F;
-        }
-        break;
-    case DoomState::Watching:
-        stare_ = dot >= config_.stareViewDot ? stare_ + dt : 0.0F;
-        if (stare_ >= config_.stareSeconds || horizontal(player, position_) < config_.vanishDistance ||
-            timer_ >= config_.watchMaxSeconds) {
-            vanish();
-        }
-        break;
-    case DoomState::Vanishing:
-        if (timer_ >= config_.vanishSeconds) startHidden();
-        break;
-    case DoomState::Hidden:
-        break;
+    stare_ = viewDot(view, chest) >= config_.stareViewDot ? stare_ + dt : 0.0F;
+    timer_ -= dt;
+    if (timer_ <= 0.0F || stare_ >= config_.stareSeconds ||
+        horizontal(player, position_) < config_.teleportDistance) {
+        requestTeleport();
     }
 }
 
