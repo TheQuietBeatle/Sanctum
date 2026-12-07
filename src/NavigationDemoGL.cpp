@@ -822,47 +822,6 @@ Mesh createSphere(int slices = 32, int stacks = 18) {
     return createMesh(vertices, indices);
 }
 
-Mesh createCylinder(int slices = 16) {
-    // Unit cylinder: radius 1, height 1 (y in [-0.5, 0.5]).
-    std::vector<float> vertices;
-    std::vector<unsigned> indices;
-    for (int i = 0; i <= slices; ++i) {
-        const float theta = 2.0F * pi * static_cast<float>(i) / static_cast<float>(slices);
-        const float x = std::cos(theta);
-        const float z = std::sin(theta);
-        vertices.insert(vertices.end(), {x, -0.5F, z, x, 0.0F, z});
-        vertices.insert(vertices.end(), {x, 0.5F, z, x, 0.0F, z});
-    }
-    for (int i = 0; i < slices; ++i) {
-        const auto a = static_cast<unsigned>(i * 2);
-        const auto b = a + 1;
-        const auto c = a + 2;
-        const auto d = a + 3;
-        indices.insert(indices.end(), {a, b, c, b, d, c});
-    }
-    const auto topCenter = static_cast<unsigned>(vertices.size() / 6);
-    vertices.insert(vertices.end(), {0.0F, 0.5F, 0.0F, 0.0F, 1.0F, 0.0F});
-    for (int i = 0; i <= slices; ++i) {
-        const float theta = 2.0F * pi * static_cast<float>(i) / static_cast<float>(slices);
-        vertices.insert(vertices.end(), {std::cos(theta), 0.5F, std::sin(theta), 0.0F, 1.0F, 0.0F});
-    }
-    for (int i = 0; i < slices; ++i) {
-        indices.insert(indices.end(), {topCenter, topCenter + 1 + static_cast<unsigned>(i + 1),
-                                       topCenter + 1 + static_cast<unsigned>(i)});
-    }
-    const auto botCenter = static_cast<unsigned>(vertices.size() / 6);
-    vertices.insert(vertices.end(), {0.0F, -0.5F, 0.0F, 0.0F, -1.0F, 0.0F});
-    for (int i = 0; i <= slices; ++i) {
-        const float theta = 2.0F * pi * static_cast<float>(i) / static_cast<float>(slices);
-        vertices.insert(vertices.end(), {std::cos(theta), -0.5F, std::sin(theta), 0.0F, -1.0F, 0.0F});
-    }
-    for (int i = 0; i < slices; ++i) {
-        indices.insert(indices.end(), {botCenter, botCenter + 1 + static_cast<unsigned>(i),
-                                       botCenter + 1 + static_cast<unsigned>(i + 1)});
-    }
-    return createMesh(vertices, indices);
-}
-
 // ---------------------------------------------------------------------------
 // Scene renderer
 // ---------------------------------------------------------------------------
@@ -1046,7 +1005,6 @@ struct SceneRenderer {
     GLuint program{};
     Mesh cube;
     Mesh sphere;
-    Mesh cylinderMesh;
     FrameUniforms frameUniforms;
     GLint uModel{}, uNormalMatrix{}, uTint{}, uEmissive{}, uRoughness{};
 
@@ -1054,7 +1012,6 @@ struct SceneRenderer {
         program = linkProgram(sceneVertexShader, withLighting(sceneFragmentMain).c_str());
         cube = createCube();
         sphere = createSphere();
-        cylinderMesh = createCylinder();
         frameUniforms.cache(program);
         uModel = glGetUniformLocation(program, "uModel");
         uNormalMatrix = glGetUniformLocation(program, "uNormalMatrix");
@@ -1088,12 +1045,6 @@ struct SceneRenderer {
         glm::mat4 model = glm::translate(glm::mat4(1.0F), center);
         model = glm::scale(model, glm::vec3(radius));
         draw(sphere, model, material);
-    }
-
-    void cylinder(glm::vec3 center, float radius, float height, const Material& material) {
-        glm::mat4 model = glm::translate(glm::mat4(1.0F), center);
-        model = glm::scale(model, glm::vec3(radius, height, radius));
-        draw(cylinderMesh, model, material);
     }
 };
 
@@ -1281,6 +1232,7 @@ struct ModelRenderer {
     sanctum::Model player;                   // the player character (not a scene model)
     sanctum::Model doom;                     // Victor von Doom, the Library stalker (not in a table)
     sanctum::Model caveWall;                 // Relic Room cave rock wall scan (used on all 4 walls)
+    const sanctum::Model* candleCluster{};   // points to the loaded candle_light model in libraryModels
 
     void init() {
         staticProgram.init(modelVertexShader);
@@ -1288,9 +1240,13 @@ struct ModelRenderer {
 
         // Loaded once at startup; 4K textures are shrunk to 2048 px.
         // Reserved (unplaced) Library entries are not loaded.
-        for (const sanctum::ModelSlot& slot : sanctum::libraryModels()) {
+        for (std::size_t i = 0; i < sanctum::libraryModels().size(); ++i) {
+            const sanctum::ModelSlot& slot = sanctum::libraryModels()[i];
             libraryModels.push_back(slot.placed && !slot.path.empty() ? sanctum::loadModel(assetPath(slot.path))
                                                                       : sanctum::Model{});
+            if (slot.path == "models/candle_light/scene.gltf") {
+                candleCluster = &libraryModels.back();
+            }
         }
         for (const sanctum::ModelSlot& slot : sanctum::relicRoomModels()) {
             relicModels.push_back(slot.path.empty() ? sanctum::Model{} : sanctum::loadModel(assetPath(slot.path)));
@@ -1663,29 +1619,6 @@ void applyStormLighting(FrameData& frame) {
     frame.ambient = glm::mix(frame.ambient, stormColor(c.ambient), flash);
 }
 
-// Code-built 3-candle cluster (wax cylinders + melted base + glowing flickering flames),
-// styled to match the candle_light model without repeating the glTF asset across scenes.
-void drawStyledCandleCluster(glm::vec3 base, float height, const sanctum::CandleLight& light) {
-    const Material wax{srgb(228, 216, 192), 0.55F};
-    const Material flameMat{srgb(255, 175, 72), 0.5F, 3.0F * candleFlicker(light)};
-    const float r = 0.028F;
-    renderer.cylinder(base + glm::vec3(0.0F, 0.012F, 0.0F), 0.068F, 0.024F, wax); // wax saucer
-    struct Stick {
-        float dx, dz, hScale, rScale;
-    };
-    const std::array<Stick, 3> sticks{{
-        {0.0F, 0.0F, 1.0F, 1.0F},
-        {-0.036F, 0.022F, 0.78F, 0.88F},
-        {0.036F, -0.018F, 0.64F, 0.82F},
-    }};
-    for (const Stick& s : sticks) {
-        const float h = height * s.hScale;
-        const glm::vec3 c = base + glm::vec3(s.dx, 0.0F, s.dz);
-        renderer.cylinder(c + glm::vec3(0.0F, h * 0.5F, 0.0F), r * s.rScale, h, wax);
-        renderer.ball(c + glm::vec3(0.0F, h + 0.032F, 0.0F), 0.022F * s.rScale, flameMat);
-    }
-}
-
 float interactionEnvelope();
 float interactionProgress();
 glm::vec3 interactionPoint(sanctum::InteractionId id);
@@ -1896,21 +1829,18 @@ void applyRelicRoomLighting(FrameData& frame, bool orthographic) {
     frame.fogDensity = orthographic ? 0.0F : l.fogDensity;
 }
 
-// Seven stands hold styled 3-candle clusters (west cave wall, Location 4, spellbook, and four around the altar).
+// Seven stands hold the candle_light model (west cave wall, Location 4, spellbook, and four around the altar).
 void drawRelicRoomCandles() {
     namespace props = sanctum::relic_props;
-    const sanctum::RelicRoomLighting& l = gRelicRoomLighting;
     const Material iron{srgb(40, 36, 34), 0.35F};
     const std::array<glm::vec3, 7> stands{
         props::nicheCandleBase(), props::altarStandBase(), props::pictureStandBase(), props::spellbookStandBase(),
         props::altarStandNW(),    props::altarStandNE(),   props::altarStandSW()};
-    for (std::size_t i = 0; i < stands.size(); ++i) {
-        const glm::vec3 base = stands[i];
+    for (const glm::vec3& base : stands) {
         const float h = props::standHeight;
         renderer.box(base + glm::vec3(0.0F, 0.03F, 0.0F), {0.15F, 0.03F, 0.15F}, iron);  // foot
         renderer.box(base + glm::vec3(0.0F, h * 0.5F, 0.0F), {0.02F, h * 0.5F, 0.02F}, iron); // shaft
         renderer.box(base + glm::vec3(0.0F, h - 0.015F, 0.0F), {0.07F, 0.015F, 0.07F}, iron); // drip tray
-        drawStyledCandleCluster(base + glm::vec3(0.0F, h, 0.0F), props::candleHeight, l.candles[i]);
     }
     if (gActiveInteraction == static_cast<int>(sanctum::InteractionId::RelicAltar)) {
         const float pulse = interactionEnvelope();
@@ -1919,6 +1849,27 @@ void drawRelicRoomCandles() {
         const Material relic{interactionGreen(), 0.18F, gInteractionConfig.relicGemEmissive * pulse};
         renderer.box({0.0F, sanctum::relicAltarHeight + 0.15F + gInteractionConfig.relicGemRise * pulse, 0.0F},
                      {size, size * 1.55F, size}, relic, spin);
+    }
+}
+
+void drawRelicCandleModels(ModelPass pass) {
+    if (!models.candleCluster || !models.candleCluster->loaded) return;
+    namespace props = sanctum::relic_props;
+    const sanctum::RelicRoomLighting& l = gRelicRoomLighting;
+    const std::array<glm::vec3, 7> stands{
+        props::nicheCandleBase(), props::altarStandBase(), props::pictureStandBase(), props::spellbookStandBase(),
+        props::altarStandNW(),    props::altarStandNE(),   props::altarStandSW()};
+    for (std::size_t i = 0; i < stands.size(); ++i) {
+        ModelStyle style;
+        if (pass == ModelPass::Blend) {
+            style.emissive = 4.0F * candleFlicker(l.candles[i]);
+            style.additive = true;
+        }
+        const float yaw = glm::radians(static_cast<float>(i) * 47.0F);
+        models.draw(*models.candleCluster,
+                    standModel(*models.candleCluster, stands[i] + glm::vec3(0.0F, props::standHeight, 0.0F),
+                               0.28F, yaw),
+                    pass, style);
     }
 }
 
@@ -2176,7 +2127,8 @@ void drawRoomModels(bool library, const sanctum::SceneLayout& layout, const sanc
             } else if (slots[i].path == "models/candle_light/scene.gltf") {
                 if (pass == ModelPass::Blend) {
                     const sanctum::CandleLight& c = gLibraryLighting.candles[0];
-                    style.emissive = 2.5F * candleFlicker(c);
+                    style.emissive = 4.0F * candleFlicker(c);
+                    style.additive = true;
                 }
                 if (gActiveInteraction == static_cast<int>(sanctum::InteractionId::LibraryCandle)) {
                     const auto& cg = gInteractionConfig.candleGlow;
@@ -2187,7 +2139,8 @@ void drawRoomModels(bool library, const sanctum::SceneLayout& layout, const sanc
                 for (const LibraryCandleInstance& extra : libraryExtraCandleInstances) {
                     ModelStyle extraStyle;
                     if (pass == ModelPass::Blend) {
-                        extraStyle.emissive = 2.5F * candleFlicker(libraryCandleLightFor(extra.lightIndex));
+                        extraStyle.emissive = 4.0F * candleFlicker(libraryCandleLightFor(extra.lightIndex));
+                        extraStyle.additive = true;
                     }
                     models.draw(model, standModel(model, extra.base, extra.height, glm::radians(extra.yawDegrees)),
                                 pass, extraStyle);
@@ -3572,6 +3525,7 @@ void renderFrame(GLFWwindow* window) {
         drawLibraryWindowFrames(layout, cut);
         glEnable(GL_BLEND);
         glDepthMask(GL_FALSE);
+        models.begin(frame);
         drawRoomModels(true, layout, cut, ModelPass::Blend);
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
@@ -3600,6 +3554,7 @@ void renderFrame(GLFWwindow* window) {
         models.drawRoomMesh(relicShell.stone, cut);
         models.drawRoomMesh(relicShell.rock, cut, models.rock);
         drawRelicCaveWalls(cut, ModelPass::Opaque);
+        drawRelicCandleModels(ModelPass::Opaque);
         drawRoomModels(false, layout, cut, ModelPass::Opaque);
         if (relicShell.sky.vao != 0) effects.drawSky(relicShell.sky, frame, cut);
         pictures.draw(frame, effects.quad);
@@ -3608,6 +3563,7 @@ void renderFrame(GLFWwindow* window) {
         glDepthMask(GL_FALSE);
         models.begin(frame);
         drawRelicCaveWalls(cut, ModelPass::Blend);
+        drawRelicCandleModels(ModelPass::Blend);
         drawRoomModels(false, layout, cut, ModelPass::Blend);
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
