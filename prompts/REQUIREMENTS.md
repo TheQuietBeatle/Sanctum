@@ -1,8 +1,8 @@
 # REQUIREMENTS — DMET 502 Project 2 (3D World Navigation), Sanctum
 
 Spec file: `DMET502 - Project 2 Description Project 1.pdf` (5 pages, uploaded to the project thread; no spec file exists in the repo).
-Repo audited: `TheQuietBeatle/Sanctum`, branch `main` + local `audit-fixes.md` updates (2026-12-07).
-Status key: <span style="color: #2ea043">**Green**</span> = Done (`68`), <span style="color: #cf222e">**Red**</span> = Not Done / Partial / Unverified (`29`).
+Repo audited: `TheQuietBeatle/Sanctum`, branch `main` at `6efe347` (`audit-fixes-2.md` complete, 2026-12-07).
+Status key: <span style="color: #2ea043">**Green**</span> = Done (`71`), <span style="color: #cf222e">**Red**</span> = Not Done / Partial / Unverified (`26`).
 Page map: p1 Overview, Scenes, Keyboard navigation · p2 Object Interactions, player model, scene switching · p3 Camera, View buttons, Lighting · p4 Horror effect, Bonus, Video · p5 Video sequence, Technical constraints, Submission.
 
 Roles: the spec has one actor, the **Player** (the person running the game). The **Team** is the actor for deliverables. There are no accounts, logins or permissions in this project, so the Permissions category is empty (see note at the end).
@@ -19,8 +19,8 @@ Roles: the spec has one actor, the **Player** (the person running the game). The
 | R06 | Scenes / data | <span style="color: #2ea043">In each scene the player cannot move past the left, right, forward or backward boundary.</span> | <span style="color: #2ea043">Done</span> | Player | Scenes p1: "the player cannot move outside of these boundaries" | Must |
 | R07 | Scenes / data | <span style="color: #2ea043">The world has two different rooms (scenes) from the same theme.</span> | <span style="color: #2ea043">Done</span> | Team | Overview p1: "Build two different rooms (venues or scenes) from the chosen theme." | Must |
 | R08 | Scenes / data | <span style="color: #2ea043">The team chose one theme for the world.</span> | <span style="color: #2ea043">Done</span> | Team | Overview p1: "Choose the theme, such as a museum, a garden" | Must |
-| R09 | Scenes / data | <span style="color: #cf222e">Scene 1 (Library) contains at least 8 imported 3D models.</span> | <span style="color: #cf222e">Not Done (7/8)</span> | Team | Object Interactions p2: "Each scene must consist of a minimum of 8 imported 3D models." | Must |
-| R10 | Scenes / data | <span style="color: #cf222e">Scene 2 (Relic Room) contains at least 8 imported 3D models.</span> | <span style="color: #cf222e">Not Done (7/8)</span> | Team | Object Interactions p2: "Each scene must consist of a minimum of 8 imported 3D models." | Must |
+| R09 | Scenes / data | <span style="color: #2ea043">Scene 1 (Library) contains at least 8 imported 3D models.</span> | <span style="color: #2ea043">Done</span> | Team | Object Interactions p2: "Each scene must consist of a minimum of 8 imported 3D models." | Must |
+| R10 | Scenes / data | <span style="color: #2ea043">Scene 2 (Relic Room) contains at least 8 imported 3D models.</span> | <span style="color: #2ea043">Done</span> | Team | Object Interactions p2: "Each scene must consist of a minimum of 8 imported 3D models." | Must |
 | R11 | Scenes / data | <span style="color: #2ea043">No model file is used in both scenes.</span> | <span style="color: #2ea043">Done</span> | Team | Object Interactions p2: "No repeated models are allowed between scenes" | Must |
 | R12 | Scenes / data | <span style="color: #cf222e">No model is repeated within the same scene.</span> | <span style="color: #cf222e">Not Done (OQ-1)</span> | Team | Object Interactions p2: "or within the same scene." | Must |
 | R13 | Scenes / data | <span style="color: #cf222e">Each scene looks realistic, not a random arrangement of objects.</span> | <span style="color: #cf222e">Unverified (MT-13)</span> | Team | Object Interactions p2: "Each scene must look realistic, not just a random arrangement" | Must |
@@ -82,7 +82,7 @@ Roles: the spec has one actor, the **Player** (the person running the game). The
 | R68 | Horror | <span style="color: #2ea043">Horror mode includes objects animating on their own.</span> | <span style="color: #2ea043">Done</span> | Player | Horror p4: "objects animate slowly on their own without interaction" | Must |
 | R69 | Horror | <span style="color: #2ea043">[implicit] Pressing the horror key again turns horror mode off and restores the scene. "Toggles" implies a reversible on/off.</span> | <span style="color: #2ea043">Done</span> | Player | Derived from p4 "toggles" | Must |
 | R97 | Horror | <span style="color: #2ea043">[implicit] The horror key does not clash with any other control key. Otherwise toggling would trigger another action.</span> | <span style="color: #2ea043">Done</span> | Player | Derived from p4 | Must |
-| R70 | Audio (bonus) | <span style="color: #cf222e">Five different sound effects are added to the world.</span> | <span style="color: #cf222e">Not Done (missing SFX files)</span> | Team | Bonus p4: "Five different sound effects are added to the 3D world." | Could |
+| R70 | Audio (bonus) | <span style="color: #2ea043">Five different sound effects are added to the world.</span> | <span style="color: #2ea043">Done</span> | Team | Bonus p4: "Five different sound effects are added to the 3D world." | Could |
 | R71 | Audio (bonus) | <span style="color: #2ea043">[implicit] A missing or broken sound file does not crash the game. A crash would break the graded build.</span> | <span style="color: #2ea043">Done</span> | Team | Derived from p4 + p5 | Could |
 | R72 | Non-functional / technical | <span style="color: #2ea043">The renderer uses OpenGL 3.3 or later in the core profile.</span> | <span style="color: #2ea043">Done</span> | Team | Technical p5: "Use OpenGL 3.3 or later in the core profile" | Must |
 | R73 | Non-functional / technical | <span style="color: #2ea043">The project uses its own vertex and fragment shaders.</span> | <span style="color: #2ea043">Done</span> | Team | Technical p5: "with your own vertex and fragment shaders." | Must |
