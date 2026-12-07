@@ -35,6 +35,8 @@ struct Loader {
     std::filesystem::path baseDir;
     int maxTextureSize{};
     std::map<std::string, GLuint> cache; // the same image can back several material slots
+    std::vector<std::string> loadedTextures;
+    std::map<std::string, bool> seenTextures;
 
     // Resolves a material's texture path relative to the model. Exporters often store an
     // absolute path from the artist's machine, so the bare file name is tried as well.
@@ -70,8 +72,16 @@ struct Loader {
             return it->second;
         }
         // Assimp gives OpenGL-style UVs (v = 0 at the bottom), so images are flipped on load.
-        const GLuint id = loadTexture(file.c_str(), srgb, true, maxTextureSize);
+        int w = 0;
+        int h = 0;
+        const GLuint id = loadTexture(file.c_str(), srgb, true, maxTextureSize, &w, &h);
         cache[key] = id;
+        const std::string fname = std::filesystem::u8path(file).filename().string();
+        if (id != 0 && seenTextures.emplace(fname, true).second) {
+            char buf[256]{};
+            std::snprintf(buf, sizeof(buf), "%s (%dx%d)", fname.c_str(), w, h);
+            loadedTextures.emplace_back(buf);
+        }
         return id;
     }
 
@@ -184,12 +194,16 @@ struct SkinBuild {
     }
 };
 
-// Stores the scene tree parents first, for the animator.
-void collectNodes(const aiNode& node, int parent, SkinBuild& skin) {
-    const int index = static_cast<int>(skin.model.nodes.size());
-    skin.model.nodes.push_back({node.mName.C_Str(), parent, toGlm(node.mTransformation)});
-    skin.nodeIndex.emplace(node.mName.C_Str(), index);
-    for (unsigned c = 0; c < node.mNumChildren; ++c) collectNodes(*node.mChildren[c], index, skin);
+// Stores the scene tree parents first, for the animator and static subtree transforms.
+void collectNodes(const aiNode& node, int parent, Model& model, std::map<const aiNode*, int>& nodePtrIndex,
+                  std::map<std::string, int>* nodeNameIndex) {
+    const int index = static_cast<int>(model.nodes.size());
+    model.nodes.push_back({node.mName.C_Str(), parent, toGlm(node.mTransformation)});
+    nodePtrIndex.emplace(&node, index);
+    if (nodeNameIndex) nodeNameIndex->emplace(node.mName.C_Str(), index);
+    for (unsigned c = 0; c < node.mNumChildren; ++c) {
+        collectNodes(*node.mChildren[c], index, model, nodePtrIndex, nodeNameIndex);
+    }
 }
 
 // Per-vertex bone influences (up to 4, largest first, weights summing to 1).
@@ -208,7 +222,7 @@ struct Influences {
     }
 };
 
-void uploadMesh(const aiScene& scene, const aiMesh& mesh, const glm::mat4& world, Model& model,
+void uploadMesh(const aiScene& scene, const aiMesh& mesh, const glm::mat4& world, int nodeIndex, Model& model,
                 glm::vec3& boundsMin, glm::vec3& boundsMax, SkinBuild* gpuSkin) {
     const bool skinned = mesh.HasBones();
     const bool onGpu = skinned && gpuSkin != nullptr;
@@ -314,6 +328,8 @@ void uploadMesh(const aiScene& scene, const aiMesh& mesh, const glm::mat4& world
     ModelPrimitive out;
     out.indexCount = static_cast<GLsizei>(indices.size());
     out.material = static_cast<int>(mesh.mMaterialIndex);
+    out.node = nodeIndex;
+    model.triangleCount += indices.size() / 3;
     glGenVertexArrays(1, &out.vao);
     glGenBuffers(1, &out.vbo);
     glGenBuffers(1, &out.ebo);
@@ -356,14 +372,17 @@ void uploadMesh(const aiScene& scene, const aiMesh& mesh, const glm::mat4& world
 }
 
 // Walks the node tree, baking each node's world transform into its meshes' vertices.
-void uploadNode(const aiScene& scene, const aiNode& node, const glm::mat4& parent, Model& model,
+void uploadNode(const aiScene& scene, const aiNode& node, const glm::mat4& parent,
+                const std::map<const aiNode*, int>& nodePtrIndex, Model& model,
                 glm::vec3& boundsMin, glm::vec3& boundsMax, SkinBuild* gpuSkin) {
     const glm::mat4 world = parent * toGlm(node.mTransformation);
+    const auto found = nodePtrIndex.find(&node);
+    const int nodeIndex = found == nodePtrIndex.end() ? -1 : found->second;
     for (unsigned i = 0; i < node.mNumMeshes; ++i) {
-        uploadMesh(scene, *scene.mMeshes[node.mMeshes[i]], world, model, boundsMin, boundsMax, gpuSkin);
+        uploadMesh(scene, *scene.mMeshes[node.mMeshes[i]], world, nodeIndex, model, boundsMin, boundsMax, gpuSkin);
     }
     for (unsigned c = 0; c < node.mNumChildren; ++c) {
-        uploadNode(scene, *node.mChildren[c], world, model, boundsMin, boundsMax, gpuSkin);
+        uploadNode(scene, *node.mChildren[c], world, nodePtrIndex, model, boundsMin, boundsMax, gpuSkin);
     }
 }
 
@@ -393,29 +412,31 @@ Model loadModel(const std::string& path, int maxTextureSize, bool keepSkin) {
     std::string extension = std::filesystem::u8path(path).extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    Loader loader{scene, std::filesystem::u8path(path).parent_path(), maxTextureSize, {}};
+    Loader loader{scene, std::filesystem::u8path(path).parent_path(), maxTextureSize, {}, {}, {}};
     for (unsigned i = 0; i < scene->mNumMaterials; ++i) {
         model.materials.push_back(loader.material(*scene->mMaterials[i], extension == ".obj"));
     }
+    model.textures = std::move(loader.loadedTextures);
 
     glm::vec3 boundsMin(FLT_MAX);
     glm::vec3 boundsMax(-FLT_MAX);
     const std::size_t boneCount = countBones(*scene);
     std::optional<SkinBuild> gpuSkin;
-    if (keepSkin && boneCount > 0) {
-        if (boneCount <= static_cast<std::size_t>(maxSkinBones)) {
-            gpuSkin.emplace(SkinBuild{model, {}, {}});
-            collectNodes(*scene->mRootNode, -1, *gpuSkin);
-        } else {
+    std::map<const aiNode*, int> nodePtrIndex;
+    if (keepSkin && boneCount > 0 && boneCount <= static_cast<std::size_t>(maxSkinBones)) {
+        gpuSkin.emplace(SkinBuild{model, {}, {}});
+        collectNodes(*scene->mRootNode, -1, model, nodePtrIndex, &gpuSkin->nodeIndex);
+    } else {
+        if (keepSkin && boneCount > static_cast<std::size_t>(maxSkinBones)) {
             std::printf("Model %s has %zu bones (> %d): drawn in its rest pose\n", path.c_str(), boneCount,
                         maxSkinBones);
         }
+        collectNodes(*scene->mRootNode, -1, model, nodePtrIndex, nullptr);
     }
-    uploadNode(*scene, *scene->mRootNode, glm::mat4(1.0F), model, boundsMin, boundsMax,
+    uploadNode(*scene, *scene->mRootNode, glm::mat4(1.0F), nodePtrIndex, model, boundsMin, boundsMax,
                gpuSkin ? &*gpuSkin : nullptr);
     model.skinned = gpuSkin.has_value() && !model.bones.empty();
     if (!model.skinned) {
-        model.nodes.clear();
         model.bones.clear();
     }
 
@@ -424,13 +445,41 @@ Model loadModel(const std::string& path, int maxTextureSize, bool keepSkin) {
         model.boundsMin = boundsMin;
         model.boundsMax = boundsMax;
         const glm::vec3 s = model.size();
-        std::printf("Loaded model %s (%zu parts, size %.2f x %.2f x %.2f%s)\n", path.c_str(),
-                    model.primitives.size(), s.x, s.y, s.z, model.skinned ? ", GPU skinned" : "");
+        std::printf("Loaded model %s (%zu parts, %zu tris, size %.2f x %.2f x %.2f%s)\n", path.c_str(),
+                    model.primitives.size(), model.triangleCount, s.x, s.y, s.z, model.skinned ? ", GPU skinned" : "");
         if (model.skinned) {
             std::printf("  %zu bones, %zu nodes\n", model.bones.size(), model.nodes.size());
         }
     }
     return model;
+}
+
+int Model::findNode(const std::string& name) const {
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        if (nodes[i].name == name) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+bool Model::isNodeOrDescendant(int nodeIndex, int ancestorIndex) const {
+    if (nodeIndex < 0 || ancestorIndex < 0) return false;
+    int cur = nodeIndex;
+    while (cur >= 0 && cur < static_cast<int>(nodes.size())) {
+        if (cur == ancestorIndex) return true;
+        cur = nodes[static_cast<std::size_t>(cur)].parent;
+    }
+    return false;
+}
+
+glm::mat4 Model::nodeWorldTransform(int nodeIndex) const {
+    glm::mat4 m(1.0F);
+    int cur = nodeIndex;
+    while (cur >= 0 && cur < static_cast<int>(nodes.size())) {
+        const ModelNode& n = nodes[static_cast<std::size_t>(cur)];
+        m = n.local * m;
+        cur = n.parent;
+    }
+    return m;
 }
 
 } // namespace sanctum

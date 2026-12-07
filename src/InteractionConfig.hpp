@@ -15,6 +15,7 @@ enum class InteractionId : int {
     RelicCircle,
     RelicSpellbook,
     RelicFrame,
+    RelicChest,
     Count
 };
 
@@ -73,9 +74,12 @@ struct InteractionConfig {
         {2.0F, 30.0F, 3.5F, 0.0F, 720.0F, 0.0F, 0.65F,
          {{0.45F, 0.20F, 0.87F}, {0.0F, 0.0F, 0.0F}, 44.0F, 0.98F, 0.98F, 1.15F, 0.72F, 0.42F, 0.42F, 0.55F}},
         {3.5F, 45.0F, 3.5F, 0.0F, 0.0F, 0.18F, 0.7F,
-         {{1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F}, 70.0F, 2.20F, 6.20F, 1.10F, 0.72F}}
+         {{1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F}, 70.0F, 2.20F, 6.20F, 1.10F, 0.72F}},
+        {2.5F, 40.0F, 3.4F, 0.0F, 75.0F, 0.14F, 1.2F,
+         {{-0.88F, 0.44F, 0.36F}, {0.0F, 0.08F, 0.0F}, 44.0F, 1.05F, 0.95F, 1.10F, 0.72F}}
     }};
     std::array<float, 3> magicGreen{0.2F, 1.0F, 0.35F};
+    std::array<float, 3> chestGoldGreen{0.58F, 1.0F, 0.36F};
     std::array<float, 3> candleWarm{1.0F, 0.55F, 0.2F};
     std::array<float, 3> candleGlow{1.0F, 0.65F, 0.25F};
     std::array<float, 3> candleMoonBlue{0.45F, 0.55F, 0.9F};
@@ -96,6 +100,8 @@ struct InteractionConfig {
     float bookHalfWidth{0.075F};
     float bookHalfDepth{0.10F};
     float bookOpenDegrees{76.0F};
+    float chestGlowRise{0.36F};
+    float chestLightIntensity{3.6F};
 };
 
 } // namespace sanctum

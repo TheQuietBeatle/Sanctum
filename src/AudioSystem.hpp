@@ -8,6 +8,13 @@
 
 namespace sanctum {
 
+struct AudioSfxConfig {
+    float footstepsVolume{0.35F};
+    float interactVolume{0.55F};
+    float sceneSwitchVolume{0.55F};
+    float boundaryHitVolume{0.45F};
+};
+
 // Audio system built on miniaudio's ma_engine (MP3 decoding, 3D spatialization, looping, and
 // smooth fades). Plays Doom's 3D positional voice lines and 2D ticking clock, and provides a
 // clean wrapper the sound teammate can extend. Missing or broken files log a warning and are

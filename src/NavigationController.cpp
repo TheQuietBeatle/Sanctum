@@ -99,6 +99,11 @@ return SceneLayout{
         {{-3.32F, 0.0F, -3.88F}, 0.7F},
         {{-0.12F, 0.0F, -5.08F}, 0.7F},
         {{3.07F, 0.0F, -3.97F}, 0.7F},
+    },
+    {
+        // Treasure chest near the east wall (off the walking routes, facing -X into the room).
+        BlockedBox{relicChestPosition(), relicChestHalfX + playerClearance,
+                   relicChestHalfZ + playerClearance},
     }
 };
 }

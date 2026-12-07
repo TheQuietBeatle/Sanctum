@@ -35,9 +35,10 @@ struct ModelPrimitive {
     GLuint boneVbo{};       // 0 unless skinned on the GPU
     GLsizei indexCount{};
     int material{-1};
+    int node{-1};           // index into Model::nodes (-1 if unknown)
 };
 
-// Node of the scene tree, kept for GPU-skinned models. Nodes are stored parents first.
+// Node of the scene tree (parents first). Used for GPU skinning and static subtree animation.
 struct ModelNode {
     std::string name;
     int parent{-1};
@@ -56,12 +57,17 @@ struct Model {
     std::vector<ModelMaterial> materials;
     glm::vec3 boundsMin{0.0F}; // rest pose
     glm::vec3 boundsMax{0.0F};
+    std::size_t triangleCount{0};
+    std::vector<std::string> textures; // unique texture descriptions (filename + size)
     bool loaded{false};
     bool skinned{false};          // true: draw with the skinned shader and bone matrices
-    std::vector<ModelNode> nodes; // only when skinned
+    std::vector<ModelNode> nodes; // scene node tree (parents first)
     std::vector<ModelBone> bones; // only when skinned; vertex bone ids index this
 
     [[nodiscard]] glm::vec3 size() const { return boundsMax - boundsMin; }
+    [[nodiscard]] int findNode(const std::string& name) const;
+    [[nodiscard]] bool isNodeOrDescendant(int nodeIndex, int ancestorIndex) const;
+    [[nodiscard]] glm::mat4 nodeWorldTransform(int nodeIndex) const;
 };
 
 // Loads a model with Assimp (.gltf/.glb, .obj and .fbx importers are built) and its external

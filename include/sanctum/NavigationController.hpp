@@ -104,6 +104,18 @@ constexpr float libraryTableScale = libraryTableHeight / 0.8564F;
 constexpr float libraryTableHalfX = 0.5F * 1.9876F * libraryTableScale;
 constexpr float libraryTableHalfZ = 0.5F * 0.9464F * libraryTableScale;
 
+// Relic Room treasure chest (assets/models/treasure_chest): modelled 90.7602 wide (X) x
+// 62.1193 tall (Y) x 59.0829 deep (Z). Scaled to 0.95 m wide (0.65 m tall, 0.62 m deep),
+// placed on the floor near the east wall between Locations 2 and 4, turned -90 deg to face -X.
+constexpr float relicChestWidth = 0.95F;
+constexpr float relicChestScale = relicChestWidth / 90.7602F;
+constexpr float relicChestHeight = 62.1193F * relicChestScale;
+constexpr float relicChestDepth = 59.0829F * relicChestScale;
+constexpr float relicChestHalfX = 0.5F * relicChestDepth; // turned +-90 deg: local depth lies along X
+constexpr float relicChestHalfZ = 0.5F * relicChestWidth; // local width lies along Z
+constexpr float relicChestYawDegrees = -90.0F;
+constexpr Vec3 relicChestPosition() { return {8.25F, 0.0F, -1.0F}; }
+
 // The third-person camera keeps this distance from the room extents.
 constexpr float cameraWallMargin = 0.25F;
 

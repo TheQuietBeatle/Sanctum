@@ -128,7 +128,9 @@ struct AudioSystem::Impl {
         dst.initialized = true;
         ma_sound_set_spatialization_enabled(&dst.sound, MA_FALSE);
         ma_sound_set_looping(&dst.sound, loop ? MA_TRUE : MA_FALSE);
-        std::printf("[Audio] %s loaded: %s\n", label, file.filename().string().c_str());
+        float len = 0.0F;
+        ma_sound_get_length_in_seconds(&dst.sound, &len);
+        std::printf("[Audio] %s loaded: %s (%.2f s)\n", label, file.filename().string().c_str(), len);
     }
 
     std::mt19937 rng{std::random_device{}()};

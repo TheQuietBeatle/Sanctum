@@ -18,6 +18,8 @@
 | [Torch](https://sketchfab.com/3d-models/torch-a3b8085436d14977a69f965859d96575) | Library (wall torch on the west middle pier) | [DJMaesen](https://sketchfab.com/bumstrum) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [Wooden dome from Longfusi](https://sketchfab.com/3d-models/wooden-dome-from-longfusi-7eb5d309a96e4c38a94926aeeb9b4e6a) | Relic Room (carved ceiling over the altar) | [Di Luo 罗迪](https://sketchfab.com/dluo) | **[CC-BY-NC-4.0](http://creativecommons.org/licenses/by-nc/4.0/): non-commercial only** |
 | [Stone Column](https://sketchfab.com/3d-models/stone-column-da28e89fcb5649a687cf32075bfe7da9) | Relic Room (altar in the centre, shaft cut down) | [Elisey](https://sketchfab.com/dwelfster) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
+| [Antique Chandelier](https://sketchfab.com/3d-models/antique-chandelier-c98d235a1df849388423b06f4e0a858c) | Library (hanging over the reading table) | [Amatsukast](https://sketchfab.com/Amatsukast) | **[CC-BY-NC-SA-4.0](http://creativecommons.org/licenses/by-nc-sa/4.0/): non-commercial, share-alike** |
+| [Treasure Chest](https://sketchfab.com/3d-models/treasure-chest-8e95e24a076d4cb39519defe71d3b18b) | Relic Room (interactive chest near the east wall) | [Darren.Hogan](https://sketchfab.com/Darren.Hogan) | **[CC-BY-NC-4.0](http://creativecommons.org/licenses/by-nc/4.0/): non-commercial only** |
 | [Doctor Strange(Textured)(Rigged)](https://sketchfab.com/3d-models/doctor-strangetexturedrigged-f45da068ab5943d290de77eab4986ed6) | Player character (both scenes) | [CAPTAAINR](https://sketchfab.com/CAPTAAINR) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
 
 Changes: the Medevial Pillar textures were resized from 4096 px to 2048 px and saved as
@@ -55,7 +57,9 @@ stretched. The textures are shared with the original.
 
 Stylized Medieval Window and Wooden dome from Longfusi are used unchanged apart from the notes
 above; the demo discards the dome scan's ragged outer edge at draw time (a world-space box in
-the shader), not in the file.
+the shader), not in the file. Antique Chandelier (89,328 triangles; **CC-BY-NC-SA-4.0**
+non-commercial share-alike) and Treasure Chest (19,324 triangles; **CC-BY-NC-4.0** non-commercial)
+are used unchanged on disk (all textures are already 2048 px).
 
 ## Textures (`assets/textures`)
 
@@ -83,3 +87,7 @@ original sources are not recorded here: add them before publishing the project.
 | `assets/audio/doomsquotes/*.mp3` | Library (Victor von Doom 3D voice lines) | source: added by team, check licence | Check licence before publishing |
 | `assets/audio/ticking clock.mp3` | Library (2D ticking clock during Doom appearances) | source: added by team, check licence | Check licence before publishing |
 | `assets/audio/jci-21-rain-and-thunder-sfx-12820.mp3` | Library (storm rain loop and thunder claps) | source: added by team, check licence | Check licence before publishing |
+| `assets/audio/sfx/footsteps.mp3` | Both scenes (looped footsteps while walking) | source: added by team, check licence | Check licence before publishing |
+| `assets/audio/sfx/interact.mp3` | Both scenes (E interaction sound effect) | source: added by team, check licence | Check licence before publishing |
+| `assets/audio/sfx/scene_switch.mp3` | Both scenes (Tab / room button scene switch sound) | source: added by team, check licence | Check licence before publishing |
+| `assets/audio/sfx/boundary_hit.mp3` | Both scenes (boundary / obstacle contact thud) | source: added by team, check licence | Check licence before publishing |

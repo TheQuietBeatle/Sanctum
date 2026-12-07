@@ -1229,6 +1229,8 @@ struct ModelStyle {
     float flashAlpha{0.0F};
     float flashLevel{0.0F};
     bool framesOnly{false};
+    int animatedNode{-1};                  // >= 0: apply animatedNodeTransform to primitives under this node
+    glm::mat4 animatedNodeTransform{1.0F}; // model-space transform applied before placement
 };
 
 // One model shader program (static or skinned vertex shader, same fragment shader).
@@ -1279,11 +1281,34 @@ struct ModelRenderer {
 
     std::vector<sanctum::Model> libraryModels; // one per libraryModels() entry (placed ones only)
     std::vector<sanctum::Model> relicModels;   // one per relicRoomModels() entry
+    int chestLidNode{-1};                    // "Lid" node index inside treasure_chest
+    glm::vec3 chestLidPivot{0.0F, 33.411F, 18.3488F}; // model-space hinge origin of the chest lid
     sanctum::ModelMaterial stone;            // tiling wall texture for the code-built shell
     sanctum::ModelMaterial rock;             // rocktop: the Relic Room's cave ceiling
     sanctum::Model player;                   // the player character (not a scene model)
     sanctum::Model doom;                     // Victor von Doom, the Library stalker (not in a table)
     sanctum::Model caveWall;                 // Relic Room cave rock wall scan (used on all 4 walls)
+
+    static void printModelDetails(const char* label, const sanctum::Model& m, bool printNodes) {
+        if (!m.loaded) return;
+        std::printf("%s: bounds [%.2f, %.2f, %.2f] .. [%.2f, %.2f, %.2f] (size %.2f x %.2f x %.2f), %zu triangles%s\n",
+                    label, m.boundsMin.x, m.boundsMin.y, m.boundsMin.z,
+                    m.boundsMax.x, m.boundsMax.y, m.boundsMax.z,
+                    m.size().x, m.size().y, m.size().z, m.triangleCount,
+                    m.triangleCount > 150000 ? " [WARNING: > 150k]" : " (<= 150k)");
+        std::printf("  textures (%zu):", m.textures.size());
+        for (std::size_t i = 0; i < m.textures.size(); ++i) {
+            std::printf("%s %s", i == 0 ? "" : ",", m.textures[i].c_str());
+        }
+        std::printf("\n");
+        if (printNodes) {
+            std::printf("  nodes (%zu):", m.nodes.size());
+            for (std::size_t i = 0; i < m.nodes.size(); ++i) {
+                std::printf("%s %s", i == 0 ? "" : ",", m.nodes[i].name.c_str());
+            }
+            std::printf("\n");
+        }
+    }
 
     void init() {
         staticProgram.init(modelVertexShader);
@@ -1294,9 +1319,31 @@ struct ModelRenderer {
         for (const sanctum::ModelSlot& slot : sanctum::libraryModels()) {
             libraryModels.push_back(slot.placed && !slot.path.empty() ? sanctum::loadModel(assetPath(slot.path))
                                                                       : sanctum::Model{});
+            if (slot.path == "models/antique_chandelier/scene.gltf" && libraryModels.back().loaded) {
+                sanctum::Model& ch = libraryModels.back();
+                printModelDetails("Antique chandelier", ch, false);
+                // Normalize the blended flame material to white so L-key tint and emissive glow control its colour.
+                for (sanctum::ModelMaterial& mat : ch.materials) {
+                    if (mat.alphaMode == sanctum::AlphaMode::Blend) {
+                        mat.baseColorFactor = {1.0F, 1.0F, 1.0F, 0.75F};
+                    }
+                }
+            }
         }
         for (const sanctum::ModelSlot& slot : sanctum::relicRoomModels()) {
             relicModels.push_back(slot.path.empty() ? sanctum::Model{} : sanctum::loadModel(assetPath(slot.path)));
+            if (slot.path == "models/treasure_chest/scene.gltf" && relicModels.back().loaded) {
+                const sanctum::Model& chest = relicModels.back();
+                printModelDetails("Treasure chest", chest, true);
+                chestLidNode = chest.findNode("Lid");
+                if (chestLidNode >= 0) {
+                    chestLidPivot = glm::vec3(chest.nodeWorldTransform(chestLidNode) * glm::vec4(0.0F, 0.0F, 0.0F, 1.0F));
+                    std::printf("  lid is a separate node ('Lid', index %d) with child meshes, hinge pivot (%.2f, %.2f, %.2f)\n",
+                                chestLidNode, chestLidPivot.x, chestLidPivot.y, chestLidPivot.z);
+                } else {
+                    std::printf("  lid is NOT a separate node (single mesh)\n");
+                }
+            }
         }
 
         // The player character, shared by every scene.
@@ -1420,6 +1467,7 @@ struct ModelRenderer {
         }
 
         static const sanctum::ModelMaterial defaultMaterial;
+        bool usingSubtreeMatrix = false;
         for (const sanctum::ModelPrimitive& prim : model.primitives) {
             const sanctum::ModelMaterial& m =
                 prim.material >= 0 ? model.materials[static_cast<std::size_t>(prim.material)]
@@ -1427,6 +1475,16 @@ struct ModelRenderer {
             const bool blended = m.alphaMode == sanctum::AlphaMode::Blend;
             if (blended != (pass == ModelPass::Blend)) {
                 continue;
+            }
+            if (style.animatedNode >= 0) {
+                const bool inSubtree = model.isNodeOrDescendant(prim.node, style.animatedNode);
+                if (inSubtree != usingSubtreeMatrix) {
+                    const glm::mat4 mPlacement = inSubtree ? (placement * style.animatedNodeTransform) : placement;
+                    const glm::mat3 mNormal = glm::transpose(glm::inverse(glm::mat3(mPlacement)));
+                    glUniformMatrix4fv(active->uModel, 1, GL_FALSE, glm::value_ptr(mPlacement));
+                    glUniformMatrix3fv(active->uNormalMatrix, 1, GL_FALSE, glm::value_ptr(mNormal));
+                    usingSubtreeMatrix = inSubtree;
+                }
             }
             glUniform4fv(active->uBaseColorFactor, 1, glm::value_ptr(m.baseColorFactor));
             glUniform1f(active->uRoughnessFactor, m.roughnessFactor);
@@ -1504,13 +1562,14 @@ float entrancePulse() {
     return e.enabled ? e.pulse(gTime) : 0.0F;
 }
 
-// Extra short-range flickering candle clusters along the Library shelves and east apse stand.
-// Merged into clusters so the shader's MAX_LIGHTS = 8 limit is never exceeded.
-std::array<sanctum::CandleLight, 4> gLibraryExtraCandles{{
+// Extra short-range flickering candle clusters along the Library shelves, east apse stand, and
+// the chandelier above the reading table. Merged into clusters so MAX_LIGHTS = 8 is respected.
+std::array<sanctum::CandleLight, 5> gLibraryExtraCandles{{
     {{5.38F, 2.02F, 10.12F}, {1.0F, 0.55F, 0.2F}, 2.2F, {1.0F, 0.85F, 2.1F}, 1.3F},
     {{-3.0F, 2.15F, -20.2F}, {1.0F, 0.55F, 0.2F}, 2.0F, {1.0F, 0.90F, 2.3F}, 2.8F},
     {{-7.45F, 2.15F, -3.8F}, {1.0F, 0.55F, 0.2F}, 2.0F, {1.0F, 0.90F, 2.3F}, 4.1F},
     {{6.16F, 2.30F, -1.2F}, {1.0F, 0.55F, 0.2F}, 2.0F, {1.0F, 0.90F, 2.3F}, 5.9F},
+    {toGlm(sanctum::libraryChandelierFlame()), {1.0F, 0.55F, 0.2F}, 3.2F, {1.0F, 0.35F, 0.55F}, 3.3F},
 }};
 
 struct LibraryCandleInstance {
@@ -1672,6 +1731,17 @@ glm::vec3 interactionPoint(sanctum::InteractionId id);
 glm::vec3 interactionGreen();
 glm::vec3 interactionGreenDisplay();
 
+glm::mat4 libraryChandelierSway() {
+    if (!gHorrorEnabled) return glm::mat4(1.0F);
+    const glm::vec3 pivot{0.0F, sanctum::libraryChandelierVaultY, sanctum::libraryDeskZ()};
+    const float swayX = glm::radians(gHorrorConfig.objectTiltDegrees) * std::sin(gHorrorTime * 0.65F);
+    const float swayZ = glm::radians(gHorrorConfig.objectTiltDegrees * 0.7F) * std::cos(gHorrorTime * 0.48F);
+    glm::mat4 m = glm::translate(glm::mat4(1.0F), pivot);
+    m = glm::rotate(m, swayX, glm::vec3(1.0F, 0.0F, 0.0F));
+    m = glm::rotate(m, swayZ, glm::vec3(0.0F, 0.0F, 1.0F));
+    return glm::translate(m, -pivot);
+}
+
 void drawLibrary(const sanctum::RoomCutaway& cut) {
     namespace props = sanctum::library_props;
     const sanctum::LibraryLighting& l = gLibraryLighting;
@@ -1683,6 +1753,20 @@ void drawLibrary(const sanctum::RoomCutaway& cut) {
         renderer.box(cb + glm::vec3(0.0F, 0.03F, 0.0F), {0.2F, 0.03F, 0.2F}, iron);
         renderer.box(cb + glm::vec3(0.0F, h * 0.5F, 0.0F), {0.025F, h * 0.5F, 0.025F}, iron);
         renderer.box(cb + glm::vec3(0.0F, h - 0.02F, 0.0F), {0.24F, 0.02F, 0.025F}, iron);
+    }
+
+    // Thin iron chain connecting the chandelier's rod up to the nave vault (hidden in Top view).
+    if (!cut.hideCeiling) {
+        const glm::mat4 sway = libraryChandelierSway();
+        const float z = sanctum::libraryDeskZ();
+        int linkIndex = 0;
+        for (float y = 6.16F; y <= 10.02F; y += 0.11F, ++linkIndex) {
+            const float yaw = (linkIndex % 2 == 0) ? 0.0F : glm::half_pi<float>();
+            glm::mat4 m = sway * glm::translate(glm::mat4(1.0F), {0.0F, y, z});
+            m = glm::rotate(m, yaw, glm::vec3(0.0F, 1.0F, 0.0F));
+            m = glm::scale(m, glm::vec3(0.045F, 0.13F, 0.020F));
+            renderer.draw(renderer.cube, m, iron);
+        }
     }
 
     // Iron wall/shelf brackets holding each pier and bookcase candle_light model.
@@ -1845,6 +1929,18 @@ const std::array<PointLight, relicPointLightCount>& relicRoomLights() {
     const sanctum::LampLight& u = l.uplight;
     lights[l.candles.size()] = {u.position, u.enabled ? sanctum::displayToLinear(u.color) * u.intensity : glm::vec3(0.0F),
                                 u.attenuation.asVec3()};
+    if (gActiveInteraction == static_cast<int>(sanctum::InteractionId::RelicChest)) {
+        const float pulse = interactionEnvelope();
+        if (pulse > 0.001F) {
+            const auto& cg = gInteractionConfig.chestGoldGreen;
+            const glm::vec3 disp = gHorrorEnabled ? interactionGreenDisplay() : glm::vec3{cg[0], cg[1], cg[2]};
+            const sanctum::Vec3 p = sanctum::relicChestPosition();
+            // Reuse slot 0 (distant west-niche candle) so MAX_LIGHTS = 8 stays intact.
+            lights[0] = {{p.x - 0.10F, 0.55F + gInteractionConfig.chestGlowRise * pulse, p.z},
+                         sanctum::displayToLinear(disp) * (gInteractionConfig.chestLightIntensity * pulse),
+                         {1.0F, 0.6F, 1.4F}};
+        }
+    }
     return lights;
 }
 
@@ -2021,10 +2117,15 @@ glm::mat4 placeSlot(const sanctum::Model& m, const sanctum::ModelSlot& slot) {
             (!library && slot.path == "models/stone_column/scene_altar.gltf" && id == sanctum::InteractionId::RelicAltar) ||
             (!library && slot.path == "models/magic_ring_-_green/scene.gltf" && id == sanctum::InteractionId::RelicCircle) ||
             (!library && slot.path == "models/flying_magic_book/scene.gltf" && id == sanctum::InteractionId::RelicSpellbook) ||
-            (!library && slot.path == "models/medevial_pillar/scene.gltf" && id == sanctum::InteractionId::RelicFrame)) {
+            (!library && slot.path == "models/medevial_pillar/scene.gltf" && id == sanctum::InteractionId::RelicFrame) ||
+            (!library && slot.path == "models/treasure_chest/scene.gltf" && id == sanctum::InteractionId::RelicChest)) {
             rise = cfg.rise * pulse;
             spin = glm::radians(cfg.rotationDegrees) * pulse;
             scale = cfg.scaleAmount * pulse;
+            if (id == sanctum::InteractionId::RelicChest) {
+                // Lid rotation is applied to the "Lid" subtree; keep the chest body facing into the room.
+                spin = 0.0F;
+            }
             if (id == sanctum::InteractionId::RelicAltar) {
                 // Keep the stone altar planted; the relic on its capital is animated separately.
                 rise = 0.0F;
@@ -2049,6 +2150,9 @@ glm::mat4 placeSlot(const sanctum::Model& m, const sanctum::ModelSlot& slot) {
         }
     }
     if (gHorrorEnabled) {
+        if (slot.path == "models/antique_chandelier/scene.gltf") {
+            return libraryChandelierSway() * result;
+        }
         if (slot.path == "models/magic_book_set/scene.gltf" || slot.path == "models/flying_magic_book/scene.gltf") {
             rise += gHorrorConfig.objectDriftMeters * std::sin(gHorrorTime * 1.7F + position.z);
             spin += glm::radians(gHorrorConfig.objectTiltDegrees) * std::sin(gHorrorTime * 0.7F + position.x);
@@ -2058,7 +2162,9 @@ glm::mat4 placeSlot(const sanctum::Model& m, const sanctum::ModelSlot& slot) {
     }
     if (rise != 0.0F || spin != 0.0F || scale != 0.0F || flip != 0.0F || glm::dot(offset, offset) > 0.0F) {
         glm::vec3 pivot = position;
-        if (slot.mode == sanctum::SizeMode::Height) pivot.y += 0.5F * slot.size;
+        if (slot.mode == sanctum::SizeMode::Height && slot.path != "models/treasure_chest/scene.gltf") {
+            pivot.y += 0.5F * slot.size;
+        }
         const glm::mat4 toPivot = glm::translate(glm::mat4(1.0F), pivot);
         const glm::mat4 fromPivot = glm::translate(glm::mat4(1.0F), -pivot);
         result = glm::translate(glm::mat4(1.0F), offset + glm::vec3(0.0F, rise, 0.0F)) *
@@ -2180,6 +2286,14 @@ void drawRoomModels(bool library, const sanctum::SceneLayout& layout, const sanc
                     models.draw(model, standModel(model, extra.base, extra.height, glm::radians(extra.yawDegrees)),
                                 pass, extraStyle);
                 }
+            } else if (slots[i].path == "models/antique_chandelier/scene.gltf") {
+                if (pass == ModelPass::Blend) {
+                    const sanctum::CandleLight& ch = gLibraryExtraCandles[4];
+                    const float horrorScale = ch.intensity / 3.2F;
+                    style.tint = sanctum::displayToLinear(ch.color);
+                    style.emissive = 2.2F * horrorScale * candleFlicker(ch);
+                    style.additive = true;
+                }
             } else if (gActiveInteraction == static_cast<int>(sanctum::InteractionId::LibraryTable) &&
                        slots[i].path == "models/wooden_table/scene.gltf") {
                 style.tint = glm::mix(glm::vec3(1.0F), sanctum::displayToLinear({0.35F, 0.9F, 0.5F}), interactionEnvelope());
@@ -2223,6 +2337,22 @@ void drawRoomModels(bool library, const sanctum::SceneLayout& layout, const sanc
                    slots[i].path == "models/medevial_pillar/scene.gltf") {
             style.tint = glm::mix(glm::vec3(1.0F), sanctum::displayToLinear({0.6F, 1.0F, 0.72F}), interactionEnvelope());
             style.emissive = gInteractionConfig.objects[7].emissiveAmount * interactionEnvelope();
+        } else if (active >= 0 && id == sanctum::InteractionId::RelicChest &&
+                   slots[i].path == "models/treasure_chest/scene.gltf") {
+            const float pulse = interactionEnvelope();
+            const auto& cg = gInteractionConfig.chestGoldGreen;
+            const glm::vec3 glowDisp = gHorrorEnabled ? interactionGreenDisplay() : glm::vec3{cg[0], cg[1], cg[2]};
+            style.tint = glm::mix(glm::vec3(1.0F), sanctum::displayToLinear(glowDisp), 0.65F * pulse);
+            style.emissive = gInteractionConfig.objects[8].emissiveAmount * pulse;
+            if (models.chestLidNode >= 0) {
+                const float lidOpen =
+                    glm::radians(gInteractionConfig.objects[8].rotationDegrees) * pulse;
+                glm::mat4 lidM = glm::translate(glm::mat4(1.0F), models.chestLidPivot);
+                lidM = glm::rotate(lidM, -lidOpen, glm::vec3(1.0F, 0.0F, 0.0F));
+                lidM = glm::translate(lidM, -models.chestLidPivot);
+                style.animatedNode = models.chestLidNode;
+                style.animatedNodeTransform = lidM;
+            }
         }
         models.draw(model, placeSlot(model, slots[i]), pass, style);
     }
@@ -2581,6 +2711,10 @@ glm::vec3 interactionPoint(sanctum::InteractionId id) {
     case sanctum::InteractionId::RelicCircle: return {0.0F, 0.05F, 0.0F};
     case sanctum::InteractionId::RelicSpellbook: return {-6.0F, 1.3F, 9.0F};
     case sanctum::InteractionId::RelicFrame: return {-10.226F, 2.0F, -7.0275F};
+    case sanctum::InteractionId::RelicChest: {
+        const Vec3 p = sanctum::relicChestPosition();
+        return {p.x, p.y + 0.35F, p.z};
+    }
     case sanctum::InteractionId::Count: break;
     }
     return {};
@@ -2662,6 +2796,7 @@ struct Interactions {
         relicTargets.add(target(sanctum::InteractionId::RelicCircle, "Spell circle"));
         relicTargets.add(target(sanctum::InteractionId::RelicSpellbook, "Flying spellbook"));
         relicTargets.add(target(sanctum::InteractionId::RelicFrame, "Pillar portal frame"));
+        relicTargets.add(target(sanctum::InteractionId::RelicChest, "Treasure chest"));
     }
 
     [[nodiscard]] const sanctum::InteractableRegistry& targets() const {
@@ -2733,6 +2868,7 @@ void updateRoomEffects(float deltaSeconds) {
         candle.intensity = 2.0F;
     }
     gLibraryExtraCandles[0].intensity = 2.2F;
+    gLibraryExtraCandles[4].intensity = 3.2F;
     for (auto& candle : gRelicRoomLighting.candles) candle.color = selected;
 
     const float drift = 0.12F * std::sin(gTime * 0.35F);
@@ -2826,8 +2962,9 @@ void printDoomSpawns() {
     }
 }
 
-// Doom's 3D voice lines and 2D ticking clock (AudioSystem.hpp, miniaudio).
+// Doom's 3D voice lines, 2D ticking clock, and gameplay SFX (AudioSystem.hpp, miniaudio).
 sanctum::AudioSystem gAudioSystem;
+sanctum::AudioSfxConfig gAudioSfxConfig;
 
 void playSting() { gAudioSystem.playSting(gDoom.config().clockVolume); }
 
@@ -3013,15 +3150,12 @@ struct DoomGlow {
         drawAt(frame, quad, gDoomFrame.leftHalo, gDoomFrame.leftFlare);
     }
 
-    void drawAt(const FrameData& frame, const Mesh& quad, glm::vec3 center, float flare) const {
-        if (flare <= 0.0F) return;
-        const sanctum::DoomStalkerConfig& c = gDoom.config();
+    void drawQuad(const FrameData& frame, const Mesh& quad, glm::vec3 center, glm::vec3 linearColor,
+                  float size, float spin, float intensity) const {
+        if (intensity <= 0.0F || size <= 0.0F) return;
         // Camera right and up are the first two rows of the view matrix.
         const glm::vec3 right(frame.view[0][0], frame.view[1][0], frame.view[2][0]);
         const glm::vec3 up(frame.view[0][1], frame.view[1][1], frame.view[2][1]);
-        const float spin = glm::radians(c.glowSpinDegreesPerSecond) * gTime;
-        const float size = c.glowSize * (1.0F + c.pulseAmount * std::sin(glm::two_pi<float>() * c.pulseHz * gTime)) *
-                           (flare <= 1.0F ? flare : 1.0F + 0.8F * (flare - 1.0F));
         const glm::vec3 r = (std::cos(spin) * right + std::sin(spin) * up) * size;
         const glm::vec3 u = (-std::sin(spin) * right + std::cos(spin) * up) * size;
         glUseProgram(program);
@@ -3030,8 +3164,8 @@ struct DoomGlow {
         glUniform3fv(uUp, 1, glm::value_ptr(u));
         glUniformMatrix4fv(uView, 1, GL_FALSE, glm::value_ptr(frame.view));
         glUniformMatrix4fv(uProj, 1, GL_FALSE, glm::value_ptr(frame.proj));
-        glUniform3fv(uColor, 1, glm::value_ptr(sanctum::displayToLinear(glm::vec3(c.haloColor[0], c.haloColor[1], c.haloColor[2]))));
-        glUniform1f(uIntensity, c.glowIntensity * flare);
+        glUniform3fv(uColor, 1, glm::value_ptr(linearColor));
+        glUniform1f(uIntensity, intensity);
         glUniform1f(uExposure, gExposure);
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE);
@@ -3041,9 +3175,31 @@ struct DoomGlow {
         glDrawElements(GL_TRIANGLES, quad.indexCount, GL_UNSIGNED_INT, nullptr);
         EffectsRenderer::endAdditive();
     }
+
+    void drawAt(const FrameData& frame, const Mesh& quad, glm::vec3 center, float flare) const {
+        if (flare <= 0.0F) return;
+        const sanctum::DoomStalkerConfig& c = gDoom.config();
+        const float spin = glm::radians(c.glowSpinDegreesPerSecond) * gTime;
+        const float size = c.glowSize * (1.0F + c.pulseAmount * std::sin(glm::two_pi<float>() * c.pulseHz * gTime)) *
+                           (flare <= 1.0F ? flare : 1.0F + 0.8F * (flare - 1.0F));
+        const glm::vec3 linearColor = sanctum::displayToLinear(glm::vec3(c.haloColor[0], c.haloColor[1], c.haloColor[2]));
+        drawQuad(frame, quad, center, linearColor, size, spin, c.glowIntensity * flare);
+    }
 };
 
 DoomGlow doomGlow;
+
+void drawRelicChestGlow(const FrameData& frame) {
+    if (gActiveInteraction != static_cast<int>(sanctum::InteractionId::RelicChest)) return;
+    const float pulse = interactionEnvelope();
+    if (pulse <= 0.001F) return;
+    const auto& cg = gInteractionConfig.chestGoldGreen;
+    const glm::vec3 disp = gHorrorEnabled ? interactionGreenDisplay() : glm::vec3{cg[0], cg[1], cg[2]};
+    const sanctum::Vec3 p = sanctum::relicChestPosition();
+    const glm::vec3 center{p.x, 0.36F + gInteractionConfig.chestGlowRise * pulse, p.z};
+    doomGlow.drawQuad(frame, effects.quad, center, sanctum::displayToLinear(disp),
+                      0.55F * (0.4F + 0.6F * pulse), 0.6F * gTime, 1.35F * pulse);
+}
 
 // What is outside the Library windows: faint rain behind every opening and, during a flash,
 // the sky lighting up and a jagged bolt (StormSystem builds its shape). Additive, depth tested.
@@ -3211,7 +3367,7 @@ Vignette vignette;
 void onInteractKey() {
     if (navigation.hasCameraOverride()) return;
     if (interactions.targets().interact(navigation.playerPosition(), navigation.playerYawRadians())) {
-        gAudioSystem.playInteract();
+        gAudioSystem.playInteract(gAudioSfxConfig.interactVolume);
     }
 }
 
@@ -3612,6 +3768,7 @@ void renderFrame(GLFWwindow* window) {
         drawRoomModels(false, layout, cut, ModelPass::Blend);
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
+        drawRelicChestGlow(frame);
     }
 
     // Vignette over the 3D viewport (still the active viewport), under the HUD.
@@ -3681,11 +3838,15 @@ void onKey(GLFWwindow* window, int key, int /*scancode*/, int action, int /*mods
     case GLFW_KEY_F3: tap(sanctum::Key::Side); break;
     case GLFW_KEY_4:
     case GLFW_KEY_F4: tap(sanctum::Key::Perspective); break;
-    case GLFW_KEY_TAB:
+    case GLFW_KEY_TAB: {
+        const sanctum::SceneId before = navigation.scene();
         cancelInteraction();
         tap(sanctum::Key::ToggleScene);
-        gAudioSystem.playSceneSwitch();
+        if (navigation.scene() != before) {
+            gAudioSystem.playSceneSwitch(gAudioSfxConfig.sceneSwitchVolume);
+        }
         break;
+    }
     case GLFW_KEY_N: tap(sanctum::Key::ReturnToNavigation); break;
     case GLFW_KEY_E: onInteractKey(); break;
     case GLFW_KEY_F7: // debug: Doom teleports now
@@ -3800,7 +3961,9 @@ void onMouseButton(GLFWwindow* window, int button, int action, int /*mods*/) {
             if (b.scene != navigation.scene()) {
                 cancelInteraction();
                 navigation.selectScene(b.scene);
-                gAudioSystem.playSceneSwitch();
+                if (navigation.scene() == b.scene) {
+                    gAudioSystem.playSceneSwitch(gAudioSfxConfig.sceneSwitchVolume);
+                }
             }
             return;
         }
@@ -3917,8 +4080,8 @@ int main(int argc, char* argv[]) {
     hud.init();
     gStormAudio.init(assetPath("audio/jci-21-rain-and-thunder-sfx-12820.mp3"));
     gAudioSystem.init(assetPath("audio/doomsquotes"), assetPath("audio/ticking clock.mp3"));
-    gAudioSystem.initEffects(assetPath("audio/footsteps.mp3"), assetPath("audio/interact.mp3"),
-                             assetPath("audio/scene_switch.mp3"), assetPath("audio/boundary_hit.mp3"));
+    gAudioSystem.initEffects(assetPath("audio/sfx/footsteps.mp3"), assetPath("audio/sfx/interact.mp3"),
+                             assetPath("audio/sfx/scene_switch.mp3"), assetPath("audio/sfx/boundary_hit.mp3"));
     {
         std::string libNames;
         std::size_t libCount = 0;
@@ -3962,16 +4125,18 @@ int main(int argc, char* argv[]) {
         previous = now;
         // Movement, camera smoothing and animation all use elapsed time.
         navigation.update(deltaSeconds);
+        const bool wasdHeld = movementKeys[0] || movementKeys[1] || movementKeys[2] || movementKeys[3];
         const bool hittingBoundary = navigation.hitBoundaryThisFrame();
         if (hittingBoundary && !wasHittingBoundary) {
-            gAudioSystem.playBoundaryHit();
+            gAudioSystem.playBoundaryHit(gAudioSfxConfig.boundaryHitVolume);
         }
         wasHittingBoundary = hittingBoundary;
         gTime += std::min(deltaSeconds, 0.1F);
         updateInteraction(std::min(deltaSeconds, 0.1F));
         updateRoomEffects(std::min(deltaSeconds, 0.1F));
         playerMotion.update(std::min(deltaSeconds, 0.1F));
-        gAudioSystem.setWalking(playerMotion.walk > 0.15F && !navigation.hasCameraOverride());
+        gAudioSystem.setWalking(wasdHeld && playerMotion.walk > 0.10F && !navigation.hasCameraOverride(),
+                                gAudioSfxConfig.footstepsVolume);
         playerRig.pose(playerMotion.walk, playerMotion.phase, gTime);
         updateDoom(std::min(deltaSeconds, 0.1F));
         renderFrame(window);

@@ -41,6 +41,9 @@ const std::vector<ModelSlot>& relicRoomModels() {
         {"Carved wooden ceiling", "models/wooden_dome_from_longfusi/scene_simplified.gltf",
          relicCeilingCenter(), relicCeilingYawDegrees, relicCeilingWidth, SizeMode::Width, 0.0F, 0.0F, true, false,
          1.0F, true, relicCeilingScaleY},
+        // Interactive treasure chest on the floor near the east wall, facing -X into the room.
+        {"Treasure chest", "models/treasure_chest/scene.gltf",
+         relicChestPosition(), relicChestYawDegrees, relicChestHeight, SizeMode::Height},
     };
     return slots;
 }
@@ -74,6 +77,10 @@ const std::vector<ModelSlot>& libraryModels() {
         // flickering candle light (LibraryLighting candles[3]) sits on the flame.
         {"Wall torch", "models/torch/scene.gltf",
          libraryTorchBase(), 90.0F, libraryTorchHeight, SizeMode::Height},
+        // Antique chandelier hung from the nave vault above the reading table (hidden in Top view).
+        {"Antique chandelier", "models/antique_chandelier/scene.gltf",
+         libraryChandelierCenter(), 0.0F, libraryChandelierWidth, SizeMode::Width, 0.0F, 0.0F,
+         true, false, 1.0F, true},
     };
     return slots;
 }
@@ -114,6 +121,21 @@ Vec3 libraryTorchFlame() {
     return {b.x + 0.107F, b.y + 0.626F, b.z};
 }
 
+Vec3 libraryChandelierCenter() {
+    // Width mode centres the bounding box (size 1073.71 x 2135.10 x 934.66). At width 1.20 m,
+    // half height is 1.193 m; placing the centre at y = 4.99 m puts the bottom at 3.80 m.
+    constexpr float s = libraryChandelierWidth / 1073.7099F;
+    constexpr float halfHeight = 0.5F * 2135.1049F * s;
+    return {0.0F, libraryChandelierBottomY + halfHeight, libraryDeskZ()};
+}
+
+Vec3 libraryChandelierFlame() {
+    // The model's flame ring sits at model y = 590 (box midpoint is y = 1176.17).
+    constexpr float s = libraryChandelierWidth / 1073.7099F;
+    const Vec3 c = libraryChandelierCenter();
+    return {c.x, c.y + (590.0F - 1176.1715F) * s, c.z};
+}
+
 Vec3 libraryBookSetCenter() {
     // Towards -X so the table candle has room at the +X end; the turned set is 0.925 x 0.722 m
     // on a 1.81 x 0.86 m top, leaving 0.29 m (-X), 0.60 m (+X) and 0.07 m (each Z side).
@@ -132,6 +154,11 @@ Interactable makeMagicBookSetInteractable(std::function<void()> onInteract) {
 
 Interactable makeSpellbookInteractable(std::function<void()> onInteract) {
     return {"Spellbook", {-6.0F, 1.3F, 9.0F}, 2.5F, 40.0F, std::move(onInteract)};
+}
+
+Interactable makeRelicChestInteractable(std::function<void()> onInteract) {
+    const Vec3 p = relicChestPosition();
+    return {"Treasure chest", {p.x, p.y + 0.35F, p.z}, 2.5F, 40.0F, std::move(onInteract)};
 }
 
 std::vector<std::filesystem::path> listPortalImages(const std::filesystem::path& folder) {

@@ -5,6 +5,7 @@
 #include "sanctum/Interactable.hpp"
 #include "sanctum/SceneModels.hpp"
 #include "sanctum/ViewOverlay.hpp"
+#include "../src/InteractionConfig.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -370,11 +371,23 @@ void relicRoomLayoutMatchesSpec() {
                close(room.blockedCircles[0].center.z, 0.0F) && close(room.blockedCircles[0].radius, 1.0F),
            "the first blocked circle should be the altar: radius 1.0 at (0, 0)");
     expect(room.blockedCircles.size() == 10, "the altar and the nine rotunda columns should be blocked");
+    expect(room.blockedBoxes.size() == 1, "the Relic Room should block the treasure chest");
+    if (!room.blockedBoxes.empty()) {
+        const sanctum::BlockedBox& chestBox = room.blockedBoxes[0];
+        const sanctum::Vec3 chestPos = sanctum::relicChestPosition();
+        expect(close(chestBox.center.x, chestPos.x) && close(chestBox.center.z, chestPos.z) &&
+                   close(chestBox.halfX, sanctum::relicChestHalfX + 0.35F) &&
+                   close(chestBox.halfZ, sanctum::relicChestHalfZ + 0.35F),
+               "the treasure chest's blocked box should match its position and size plus clearance");
+    }
 
-    // No column may block the view spot in front of a picture, the spellbook or the spawn point.
+    // No column or box may block the view spot in front of a picture, the spellbook, the chest or the spawn point.
     auto blocked = [&](float x, float z) {
         for (const sanctum::BlockedCircle& c : room.blockedCircles) {
             if (std::hypot(x - c.center.x, z - c.center.z) < c.radius) return true;
+        }
+        for (const sanctum::BlockedBox& b : room.blockedBoxes) {
+            if (std::abs(x - b.center.x) < b.halfX && std::abs(z - b.center.z) < b.halfZ) return true;
         }
         return false;
     };
@@ -386,6 +399,46 @@ void relicRoomLayoutMatchesSpec() {
     }
     expect(!blocked(-6.0F, 7.5F), "the spellbook's approach should not be blocked");
     expect(!blocked(0.0F, 13.0F), "the spawn point should not be blocked");
+    expect(!blocked(7.0F, -1.0F), "the treasure chest's front approach should not be blocked");
+
+    // Walking into the treasure chest's blocked box stops at its edge and sets the boundary flag.
+    {
+        sanctum::NavigationController nav;
+        nav.selectScene(sanctum::SceneId::RelicRoom);
+        // Walk from (0, 13) east to x = 6.9, then north to z = -1.0, then east into the chest.
+        stepMovement(nav, sanctum::Key::D, 46); // x = 6.9, z = 13.0
+        stepMovement(nav, sanctum::Key::W, 93); // z = 13.0 - 13.95 = -0.95
+        const sanctum::BlockedBox& chestBox = room.blockedBoxes[0];
+        stepMovement(nav, sanctum::Key::D, 20); // push into chest's -X face
+        expect(close(nav.playerPosition().x, chestBox.center.x - chestBox.halfX, 0.01F),
+               "the player should not walk through the Relic Room treasure chest");
+        expect(nav.hitBoundaryThisFrame(), "hitting the treasure chest should trigger the boundary flag");
+    }
+
+    // Treasure chest as the fifth Relic Room E target: range ~2.5 m, angle ~40 deg, ~70% view fill.
+    {
+        const sanctum::InteractionConfig cfg;
+        const auto& chestCfg = cfg.objects[static_cast<std::size_t>(sanctum::InteractionId::RelicChest)];
+        expect(close(chestCfg.range, 2.5F) && close(chestCfg.angleDegrees, 40.0F),
+               "RelicChest interaction config should have 2.5 m range and 40 degree angle");
+        expect(chestCfg.camera.targetCoverage >= 0.65F && chestCfg.camera.targetCoverage <= 0.78F,
+               "RelicChest camera preset should target ~70% view fill");
+        bool opened = false;
+        const sanctum::Interactable chest = sanctum::makeRelicChestInteractable([&opened] { opened = true; });
+        expect(close(chest.maxDist, 2.5F) && close(chest.maxAngleDeg, 40.0F),
+               "treasure chest interactable should have 2.5 m / 40 degree limits");
+        sanctum::InteractableRegistry registry;
+        registry.add(chest);
+        const sanctum::BlockedBox& chestBox = room.blockedBoxes[0];
+        const sanctum::Vec3 inFront{chestBox.center.x - chestBox.halfX - 0.1F, 0.0F, chestBox.center.z};
+        // Facing +X is yaw = -pi/2.
+        expect(registry.interact(inFront, -1.5707963F) && opened,
+               "E in front of the treasure chest should trigger it");
+        expect(!registry.interact(inFront, 1.5707963F),
+               "E while facing away from the treasure chest should not trigger it");
+        expect(!registry.interact({inFront.x - 2.5F, 0.0F, inFront.z}, -1.5707963F),
+               "E out of range of the treasure chest should not trigger it");
+    }
 }
 
 void interactableRangeAngleAndClosestTargetWork() {
@@ -593,12 +646,18 @@ void modelTablesHaveNoRepeats() {
     const std::string altar = "models/stone_column/scene_altar.gltf";
     const std::string candle = "models/candle_light/scene.gltf";
     const std::string window = "models/stylized_medieval_window/scene.gltf";
+    const std::string chandelier = "models/antique_chandelier/scene.gltf";
+    const std::string chest = "models/treasure_chest/scene.gltf";
     expect(count(library, "models/torch/scene.gltf") == 1 && count(relic, "models/torch/scene.gltf") == 0,
            "the torch should be used once, in the Library");
     expect(count(library, candle) == 1 && count(relic, candle) == 0,
            "the candle cluster should be used once, in the Library");
     expect(count(library, window) == 1 && count(relic, window) == 0,
            "the medieval window should be placed once, in the Library");
+    expect(count(library, chandelier) == 1 && count(relic, chandelier) == 0,
+           "the antique chandelier should be used once, in the Library");
+    expect(count(relic, chest) == 1 && count(library, chest) == 0,
+           "the treasure chest should be used once, in the Relic Room");
     expect(count(relic, dome) == 1 && count(library, dome) == 0 &&
                count(library, "models/wooden_dome_from_longfusi/scene.gltf") == 0 &&
                count(relic, "models/wooden_dome_from_longfusi/scene.gltf") == 0,
@@ -607,10 +666,13 @@ void modelTablesHaveNoRepeats() {
                count(relic, "models/stone_column/scene.gltf") == 0 && count(library, "models/stone_column/scene.gltf") == 0,
            "the altar (cut stone column) should be used once, in the Relic Room");
     expect(count(library, sanctum::doomModelPath) == 0 && count(relic, sanctum::doomModelPath) == 0 &&
-               sanctum::playerModelPath != std::string(sanctum::doomModelPath),
+               sanctum::playerModelPath != std::string(sanctum::doomModelPath) &&
+               chandelier != std::string(sanctum::doomModelPath) && chest != std::string(sanctum::doomModelPath),
            "Doom is drawn by the stalker (Library only), not from a model table");
     expect(count(library, sanctum::relicCaveWallModelPath) == 0 && count(relic, sanctum::relicCaveWallModelPath) == 0 &&
-               std::string(sanctum::doomModelPath) != std::string(sanctum::relicCaveWallModelPath),
+               std::string(sanctum::doomModelPath) != std::string(sanctum::relicCaveWallModelPath) &&
+               chandelier != std::string(sanctum::relicCaveWallModelPath) &&
+               chest != std::string(sanctum::relicCaveWallModelPath),
            "the cave wall scan is drawn for the Relic Room walls only, never in the Library");
     int placedLibrary = 0;
     for (const sanctum::ModelSlot& slot : library) {
@@ -624,8 +686,14 @@ void modelTablesHaveNoRepeats() {
                        slot.position.x < sanctum::libraryWindowWallX && slot.position.x > sanctum::libraryWindowWallX - 0.5F,
                    "the medieval window should be placed on the east wall");
         }
+        if (slot.path == chandelier) {
+            expect(slot.placed && slot.ceilingFeature && slot.mode == sanctum::SizeMode::Width &&
+                       slot.size >= 1.0F && slot.size <= 1.3F &&
+                       close(slot.position.x, 0.0F) && close(slot.position.z, sanctum::libraryDeskZ()),
+                   "the antique chandelier should hang centred over the reading table and hide in Top view");
+        }
     }
-    expect(placedLibrary == 6, "the Library table should place 6 models (Doom makes 7)");
+    expect(placedLibrary == 7, "the Library table should place 7 models (Doom makes 8)");
     int placedRelic = 0;
     for (const sanctum::ModelSlot& slot : relic) {
         placedRelic += slot.placed ? 1 : 0;
@@ -633,6 +701,11 @@ void modelTablesHaveNoRepeats() {
             expect(close(slot.position.x, 0.0F) && close(slot.position.z, 0.0F) && close(slot.position.y, 0.0F) &&
                        slot.size >= 1.0F && slot.size <= 1.15F,
                    "the altar should stand on the floor at the room centre, about 1.0-1.1 m tall");
+        }
+        if (slot.path == chest) {
+            expect(slot.placed && close(slot.position.y, 0.0F) &&
+                       sanctum::relicChestWidth >= 0.9F && sanctum::relicChestWidth <= 1.0F,
+                   "the treasure chest should stand on the floor and be 0.9-1.0 m wide");
         }
         if (slot.path == dome) {
             const sanctum::SceneLayout& room = sanctum::NavigationController::layoutFor(sanctum::SceneId::RelicRoom);
@@ -645,7 +718,7 @@ void modelTablesHaveNoRepeats() {
                    "the rock lip around the carved ceiling should stay well above the rotunda (6 m), inside the walls");
         }
     }
-    expect(placedRelic == 6, "the Relic Room should place 6 models");
+    expect(placedRelic == 7, "the Relic Room should place 7 models (cave wall scan makes 8)");
     expect(sanctum::libraryTorchFlame().y > sanctum::libraryTorchBase().y + 0.5F &&
                std::abs(sanctum::libraryTorchFlame().y - 2.1F) < 0.2F,
            "the torch flame should be about 2 m up");

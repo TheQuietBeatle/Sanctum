@@ -22,11 +22,14 @@ placed by their measured bounding boxes:
   `makeLibraryLayout()` in `src/NavigationController.cpp`). The Top, Front and Side views
   cut the hall open with a plane (ceiling, +Z wall, +X wall). The player starts by the east
   door, facing west. Library models are listed in `libraryModels()` (`src/SceneModels.cpp`):
-  6 unique models placed (hall, medieval window, table candle cluster `candle_light` drawn at 12 table/candelabra/sconce spots, wooden table, magic book set, wall torch)
-  plus Victor von Doom (drawn by the stalker, below), so 7 unique imported models in all, none shared with the Relic
+  7 unique models placed (hall, medieval window, table candle cluster `candle_light` drawn at 12 table/candelabra/sconce spots, wooden table, magic book set, wall torch, antique chandelier)
+  plus Victor von Doom (drawn by the stalker, below), so 8 unique imported models in all, none shared with the Relic
   Room. The wall torch hangs on the west middle pier at about 2 m (its flickering candle light
   sits on the flame); the medieval window (3.6 m tall) is on the east wall at gallery level
-  (x 8.66, z 3, sill 5.4 m), and the moonlight comes in through it.
+  (x 8.66, z 3, sill 5.4 m), and the moonlight comes in through it; the antique chandelier (1.20 m
+  wide, bottom 3.80 m up) hangs over the reading table from the nave vault on a thin iron chain,
+  gives off a warm flickering candle light and glowing flames (recoloured by L, dimmed/flickering
+  and swaying gently about its vault chain point in horror mode), and hides in the Top view.
   **Victor von Doom stalks the Library** (`DoomStalker`, `include/sanctum/DoomStalker.hpp`):
   he is always at one of 8 hand-picked spawn points (`libraryDoomSpawns()`, printed at startup),
   turned to the player and holding up a green halo in his right hand (an emissive sphere, a
@@ -83,8 +86,13 @@ placed by their measured bounding boxes:
   fogged), so they read as glowing windows, with a very slow 0.002 UV shimmer; their textures
   use trilinear mipmaps, 16x anisotropic filtering where the driver has it, and clamp to edge
   (`relicRoomPictures()` and `coverPicture()` in `src/SceneModels.cpp`). Only real downloaded
-  models are placed: `relicRoomModels()` lists 6 (pillar frame, spell circle, rotunda,
-  spellbook, the stone column altar and the carved wooden ceiling) plus `cave_entrance_wall_scan` drawn on all 4 walls (7 unique imported models). The altar in the middle
+  models are placed: `relicRoomModels()` lists 7 (pillar frame, spell circle, rotunda,
+  spellbook, the stone column altar, the carved wooden ceiling and the treasure chest) plus `cave_entrance_wall_scan` drawn on all 4 walls (8 unique imported models).
+  The treasure chest (`0.95 m` wide) stands on the floor near the east wall facing `-X` into the room
+  with its own blocked box in `makeRelicRoomLayout()`, and acts as the Relic Room's fifth `E`
+  interaction (`InteractionId::RelicChest`): on `E`, its separate `Lid` node opens around its
+  hinge, a green-gold glow (pure green in horror mode) and short-lived point light rise from inside,
+  and the chest scales up slightly before everything resets cleanly. The altar in the middle
   (blocked circle r 1.0) is the stone column with its shaft cut out, not scaled
   (`scene_altar.gltf`: base and capital keep their shape), 1.12 m tall and 1.0 m wide; it
   replaces the old code-built pedestal. The carved ceiling is the wooden dome scan (gltfpack-
@@ -133,6 +141,12 @@ stride). Each limb's rotation axis is worked out from its rest orientation. He i
 the scene models (`playerModelPath` in `SceneModels.hpp`).
 The Library candle props and the Relic Room furniture are still simple boxes and spheres.
 
+Gameplay sound effects in `assets/audio/sfx/` are wired through `AudioSystem` (`src/AudioSystem.cpp`,
+miniaudio) with volumes in `AudioSfxConfig`: `footsteps.mp3` loops only while walking with WASD
+(stopping immediately on key release and suppressed during interaction close-ups), `interact.mp3`
+plays on `E` interactions, `scene_switch.mp3` plays once per scene switch (Tab or room buttons),
+and `boundary_hit.mp3` plays once per boundary or obstacle contact.
+
 Dependencies: GLFW 3.4, GLM 1.0.1, Assimp 5.4.3 (OBJ, FBX and glTF importers only) and
 miniaudio 0.11.22 are downloaded by CMake on the first configure (needs internet once). glad and stb are
 vendored in `third_party/`.
@@ -148,7 +162,7 @@ Configure with `-DSANCTUM_BUILD_DEMO=OFF` to build only the library and tests.
 | 1 / 2 / 3 / 4 or F1 / F2 / F3 / F4 | Top / Front / Side / Perspective |
 | 4, F4, or Perspective button | Enter Perspective; activate again to toggle first-/third-person |
 | Tab or room buttons | Switch between Library and Relic Room (at any time, including during an E interaction) |
-| E | Interact with the closest target in range and in view (Library: Magic book set, Wall torch, Table candle, Wooden reading table, plus Victor von Doom in horror mode; Relic Room: Stone column altar and relic, Spell circle, Flying spellbook, Pillar portal frame) |
+| E | Interact with the closest target in range and in view (Library: Magic book set, Wall torch, Table candle, Wooden reading table, plus Victor von Doom in horror mode; Relic Room: Stone column altar and relic, Spell circle, Flying spellbook, Pillar portal frame, Treasure chest) |
 | H | Toggle Horror / Doom stalker mode (camera shake, dimming/flicker, autonomous object drift, Victor von Doom & lightning storm in the Library) |
 | L | Toggle candle light colour palette (warm orange / pale blue) |
 | F7 / F8 / F9 | Debug: Doom teleports now / the Doom stalker on or off / lightning strikes now (Library) |

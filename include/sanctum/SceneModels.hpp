@@ -84,6 +84,13 @@ constexpr float libraryTableCandleHeight = 0.28F;
 constexpr float libraryTorchHeight = 0.80F; // with its flame cards; the torch itself is 0.6 m
 [[nodiscard]] Vec3 libraryTorchBase();
 [[nodiscard]] Vec3 libraryTorchFlame();
+// Library antique chandelier: centred over the reading table, 1.20 m across, bottom ~3.80 m
+// above the floor, hung from the nave vault (y = 10.01 m) by a thin iron chain.
+constexpr float libraryChandelierWidth = 1.20F;
+constexpr float libraryChandelierBottomY = 3.80F;
+constexpr float libraryChandelierVaultY = 10.01F;
+[[nodiscard]] Vec3 libraryChandelierCenter();
+[[nodiscard]] Vec3 libraryChandelierFlame();
 // Model placement point: the set's base centre. Turned 20 degrees, the set's real outline
 // (measured from its vertices: 0.925 m x 0.722 m) is centred 0.0251 m towards -X and
 // 0.0218 m towards -Z of that point, so the point is shifted back by the same amount.
@@ -93,6 +100,9 @@ constexpr float libraryTorchHeight = 0.80F; // with its flame cards; the torch i
 
 // The open spellbook on its stone block (onInteract is supplied by the caller).
 [[nodiscard]] Interactable makeSpellbookInteractable(std::function<void()> onInteract);
+
+// The Relic Room treasure chest (2.5 m, 40 degrees; onInteract is supplied by the caller).
+[[nodiscard]] Interactable makeRelicChestInteractable(std::function<void()> onInteract);
 
 // A picture in one of the Relic Room's four stone frames (two per long wall): a photo of
 // another place, like a window of the Sanctum looking out to another city. The photo is the
