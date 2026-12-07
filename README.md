@@ -22,8 +22,8 @@ placed by their measured bounding boxes:
   `makeLibraryLayout()` in `src/NavigationController.cpp`). The Top, Front and Side views
   cut the hall open with a plane (ceiling, +Z wall, +X wall). The player starts by the east
   door, facing west. Library models are listed in `libraryModels()` (`src/SceneModels.cpp`):
-  5 unique models placed (hall, wooden table, magic book set, wall torch, medieval window)
-  plus Victor von Doom (drawn by the stalker, below), so 6 in all, none shared with the Relic
+  6 unique models placed (hall, medieval window, table candle cluster `candle_light` drawn at 12 table/candelabra/sconce spots, wooden table, magic book set, wall torch)
+  plus Victor von Doom (drawn by the stalker, below), so 7 unique imported models in all, none shared with the Relic
   Room. The wall torch hangs on the west middle pier at about 2 m (its flickering candle light
   sits on the flame); the medieval window (3.6 m tall) is on the east wall at gallery level
   (x 8.66, z 3, sill 5.4 m), and the moonlight comes in through it.
@@ -63,8 +63,7 @@ placed by their measured bounding boxes:
   degree spotlight on the book set, and a pulsing green `entranceLight` at the east door
   with an emissive doorframe rim and floor mist. Colours there are display sRGB values,
   converted to linear for lighting. Fog is off in the fixed (orthographic) views.
-- **Relic Room** (24 m x 30 m, 9 m tall): stone walls built in code (`src/RoomBuilder.cpp`)
-  with burial niches, clerestory windows onto a night sky and an entrance recess, under a
+- **Relic Room** (24 m x 30 m, 9 m tall): cave rock walls (`assets/models/cave_entrance_wall_scan` backed by `rocktop` stone quads) under a
   rough cave-rock ceiling; a gothic
   rotunda around the altar and spell circle; a flying spellbook; four picture frames on
   the long walls (the downloaded pillar gateway and three stone arches built in code), each
@@ -85,7 +84,7 @@ placed by their measured bounding boxes:
   use trilinear mipmaps, 16x anisotropic filtering where the driver has it, and clamp to edge
   (`relicRoomPictures()` and `coverPicture()` in `src/SceneModels.cpp`). Only real downloaded
   models are placed: `relicRoomModels()` lists 6 (pillar frame, spell circle, rotunda,
-  spellbook, the stone column altar and the carved wooden ceiling). The altar in the middle
+  spellbook, the stone column altar and the carved wooden ceiling) plus `cave_entrance_wall_scan` drawn on all 4 walls (7 unique imported models). The altar in the middle
   (blocked circle r 1.0) is the stone column with its shaft cut out, not scaled
   (`scene_altar.gltf`: base and capital keep their shape), 1.12 m tall and 1.0 m wide; it
   replaces the old code-built pedestal. The carved ceiling is the wooden dome scan (gltfpack-
@@ -148,8 +147,10 @@ Configure with `-DSANCTUM_BUILD_DEMO=OFF` to build only the library and tests.
 | Scroll wheel | Zoom third-person camera distance (2.0–5.0 m) |
 | 1 / 2 / 3 / 4 or F1 / F2 / F3 / F4 | Top / Front / Side / Perspective |
 | 4, F4, or Perspective button | Enter Perspective; activate again to toggle first-/third-person |
-| Tab or room buttons | Switch between Library and Relic Room |
-| E | Interact with the closest target in range and in view (the spellbook, the magic book set, Victor von Doom) |
+| Tab or room buttons | Switch between Library and Relic Room (at any time, including during an E interaction) |
+| E | Interact with the closest target in range and in view (Library: Magic book set, Wall torch, Table candle, Wooden reading table, plus Victor von Doom in horror mode; Relic Room: Stone column altar and relic, Spell circle, Flying spellbook, Pillar portal frame) |
+| H | Toggle Horror / Doom stalker mode (camera shake, dimming/flicker, autonomous object drift, Victor von Doom & lightning storm in the Library) |
+| L | Toggle candle light colour palette (warm orange / pale blue) |
 | F7 / F8 / F9 | Debug: Doom teleports now / the Doom stalker on or off / lightning strikes now (Library) |
 | N | Return to normal third-person navigation; Esc closes the demo |
 | [ and ] | Lower / raise exposure (default 1.00, shown in the status line) |

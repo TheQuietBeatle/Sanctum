@@ -47,16 +47,18 @@ struct CandleLight {
     }
 };
 
-// Moonlight: a directional light masked to one beam through an east gallery window of the
-// Library hall (StormSystem::libraryStormWindows(), z = 1.62). The moon is 45 degrees up in
-// the east, so the beam clears the gallery's edge and lands on the nave floor.
+// Moonlight: a directional light masked to one beam through the medieval window on the east
+// wall (gallery level). A point is lit when, followed back towards the moon, it passes through
+// the window's opening: a rectangle in the wall plane x = windowPlaneX (centre z/y, half sizes
+// z/y). The moon is 45 degrees up in the east, so the beam clears the gallery's edge and lands
+// as a slanted strip on the nave floor east of the reading table.
 struct MoonLight {
     glm::vec3 color{0.45F, 0.55F, 0.9F};
     float intensity{0.25F};
     glm::vec3 towardsLight{0.9F, 0.9F, 0.12F}; // normalised when used; 45 degrees up, from the east
-    float windowPlaneX{9.29F};
-    glm::vec2 windowCenter{1.62F, 6.92F};
-    glm::vec2 windowHalfSize{1.35F, 1.85F};
+    float windowPlaneX{libraryWindowWallX};
+    glm::vec2 windowCenter{libraryWindowZ, libraryWindowSill + 0.5F * libraryWindowHeight};
+    glm::vec2 windowHalfSize{0.55F, 1.55F};
     float edgeSoftness{0.15F};                 // metres of soft edge around the beam
     bool enabled{true};
 };

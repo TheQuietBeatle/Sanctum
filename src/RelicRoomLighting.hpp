@@ -20,21 +20,18 @@
 
 namespace sanctum {
 
-// Moonlight through the clerestory windows of the east wall (x = +12, outer face at +12.6,
-// openings 1.4 m wide and 2.4 m tall with the sill at 5.8 m, centred at z = -10.5, -3.5, 3.5,
-// 10.5). A directional light masked to those openings: a point is lit when, followed back
-// towards the moon, it passes through one of them. It lands as strips on the floor and on the
-// sides of the window openings, nowhere else.
+// Moonlight through an overhead cave ceiling opening (y = 8.2 m, centred near the altar/rotunda),
+// casting a soft pale-blue patch across the textured floor, altar, and columns.
 struct RelicMoonLight {
     glm::vec3 color{0.45F, 0.55F, 0.9F};
-    float intensity{0.25F};
-    glm::vec3 towardsLight{0.65F, 1.0F, 0.12F}; // normalised when used: steep (56 degrees up), from the east
-    float windowPlaneX{12.6F};                  // outer face of the east wall
+    float intensity{0.42F};
+    glm::vec3 towardsLight{0.22F, 1.0F, 0.14F};
+    float windowPlaneX{8.2F};                   // ceiling plane height (y = 8.2 m)
     std::array<float, 4> windowCentersZ{-10.5F, -3.5F, 3.5F, 10.5F};
     float windowCenterY{7.0F};
-    glm::vec2 windowHalfSize{0.7F, 1.2F};        // half width (z), half height (y)
-    float edgeSoftness{0.08F};
-    bool enabled{false}; // solid cave walls replace the windowed stone shell
+    glm::vec2 windowHalfSize{2.4F, 2.4F};       // skylight opening half-size (x, z)
+    float edgeSoftness{0.40F};
+    bool enabled{true};
 };
 
 // A steady point light (no flicker).

@@ -22,12 +22,21 @@ public:
     // Initializes the miniaudio engine, scans `quotesDir` for .mp3 voice lines (logging each
     // file and its duration), and loads `clockPath`. Returns false if the engine fails to start.
     bool init(const std::string& quotesDir, const std::string& clockPath);
+    // Loads optional gameplay SFX (footsteps loop, E interaction, scene switch whoosh, boundary thud).
+    // Missing or unreadable files log a warning and are skipped without failing.
+    void initEffects(const std::string& footstepsPath, const std::string& interactPath,
+                     const std::string& switchPath, const std::string& boundaryPath);
     // Stops all sounds and releases the engine. Safe to call twice.
     void shutdown();
 
     // Updates 3D listener pose, active voice position/volume, clock volume, and active fade-outs.
     void update(float deltaSeconds, Vec3 listenerPos, Vec3 listenerForward,
                 Vec3 doomVoicePos, bool doomPresent, float voiceVolume, float clockVolume);
+
+    void setWalking(bool walking, float volume = 0.35F);
+    void playInteract(float volume = 0.55F);
+    void playSceneSwitch(float volume = 0.55F);
+    void playBoundaryHit(float volume = 0.45F);
 
     // Plays the next shuffled 3D voice line at `voicePos` (all quotes play once before any
     // repeats, and never the same quote twice in a row) and starts the 2D looped ticking clock.

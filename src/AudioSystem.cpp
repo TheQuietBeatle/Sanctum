@@ -95,6 +95,42 @@ struct AudioSystem::Impl {
     std::array<ClockSlot, 2> clockSlots{};
     bool clockAvailable{false};
 
+    struct EffectSound {
+        ma_sound sound{};
+        bool initialized{false};
+        ~EffectSound() {
+            if (initialized) {
+                ma_sound_stop(&sound);
+                ma_sound_uninit(&sound);
+                initialized = false;
+            }
+        }
+    };
+    EffectSound footsteps;
+    EffectSound interactSfx;
+    EffectSound sceneSwitchSfx;
+    EffectSound boundarySfx;
+    bool walkingActive{false};
+
+    void loadEffect(EffectSound& dst, const std::string& path, const char* label, bool loop) {
+        std::error_code ec;
+        const std::filesystem::path file(path);
+        if (!std::filesystem::exists(file, ec)) {
+            std::printf("[Audio] WARNING: %s sound file not found: %s\n", label, path.c_str());
+            return;
+        }
+        const ma_result res = initSoundFromPath(&engine, file, MA_SOUND_FLAG_DECODE, &dst.sound);
+        if (res != MA_SUCCESS) {
+            std::printf("[Audio] WARNING: could not decode %s '%s' (err %d)\n", label, path.c_str(),
+                        static_cast<int>(res));
+            return;
+        }
+        dst.initialized = true;
+        ma_sound_set_spatialization_enabled(&dst.sound, MA_FALSE);
+        ma_sound_set_looping(&dst.sound, loop ? MA_TRUE : MA_FALSE);
+        std::printf("[Audio] %s loaded: %s\n", label, file.filename().string().c_str());
+    }
+
     std::mt19937 rng{std::random_device{}()};
     std::vector<std::size_t> shuffleOrder;
     std::size_t shufflePos{0};
@@ -258,11 +294,29 @@ bool AudioSystem::init(const std::string& quotesDir, const std::string& clockPat
     return true;
 }
 
+void AudioSystem::initEffects(const std::string& footstepsPath, const std::string& interactPath,
+                              const std::string& switchPath, const std::string& boundaryPath) {
+    if (!impl_->running) return;
+    impl_->loadEffect(impl_->footsteps, footstepsPath, "footsteps", true);
+    impl_->loadEffect(impl_->interactSfx, interactPath, "interaction", false);
+    impl_->loadEffect(impl_->sceneSwitchSfx, switchPath, "scene switch", false);
+    impl_->loadEffect(impl_->boundarySfx, boundaryPath, "boundary hit", false);
+}
+
 void AudioSystem::shutdown() {
     if (!impl_->running) return;
     impl_->activeQuote.reset();
     impl_->activeClock.reset();
     impl_->quotes.clear();
+    for (Impl::EffectSound* fx :
+         {&impl_->footsteps, &impl_->interactSfx, &impl_->sceneSwitchSfx, &impl_->boundarySfx}) {
+        if (fx->initialized) {
+            ma_sound_stop(&fx->sound);
+            ma_sound_uninit(&fx->sound);
+            fx->initialized = false;
+        }
+    }
+    impl_->walkingActive = false;
     for (Impl::ClockSlot& slot : impl_->clockSlots) {
         if (slot.initialized) {
             ma_sound_stop(&slot.sound);
@@ -418,6 +472,42 @@ void AudioSystem::stopDoomAudio(float fadeSeconds) {
         }
         impl_->activeClock.reset();
     }
+}
+
+void AudioSystem::setWalking(bool walking, float volume) {
+    if (!impl_->running || !impl_->footsteps.initialized) return;
+    if (walking && !impl_->walkingActive) {
+        ma_sound_set_volume(&impl_->footsteps.sound, std::clamp(volume, 0.0F, 1.0F));
+        ma_sound_start(&impl_->footsteps.sound);
+        impl_->walkingActive = true;
+    } else if (!walking && impl_->walkingActive) {
+        ma_sound_stop(&impl_->footsteps.sound);
+        impl_->walkingActive = false;
+    }
+}
+
+void AudioSystem::playInteract(float volume) {
+    if (!impl_->running || !impl_->interactSfx.initialized) return;
+    ma_sound_stop(&impl_->interactSfx.sound);
+    ma_sound_seek_to_pcm_frame(&impl_->interactSfx.sound, 0);
+    ma_sound_set_volume(&impl_->interactSfx.sound, std::clamp(volume, 0.0F, 1.0F));
+    ma_sound_start(&impl_->interactSfx.sound);
+}
+
+void AudioSystem::playSceneSwitch(float volume) {
+    if (!impl_->running || !impl_->sceneSwitchSfx.initialized) return;
+    ma_sound_stop(&impl_->sceneSwitchSfx.sound);
+    ma_sound_seek_to_pcm_frame(&impl_->sceneSwitchSfx.sound, 0);
+    ma_sound_set_volume(&impl_->sceneSwitchSfx.sound, std::clamp(volume, 0.0F, 1.0F));
+    ma_sound_start(&impl_->sceneSwitchSfx.sound);
+}
+
+void AudioSystem::playBoundaryHit(float volume) {
+    if (!impl_->running || !impl_->boundarySfx.initialized) return;
+    ma_sound_stop(&impl_->boundarySfx.sound);
+    ma_sound_seek_to_pcm_frame(&impl_->boundarySfx.sound, 0);
+    ma_sound_set_volume(&impl_->boundarySfx.sound, std::clamp(volume, 0.0F, 1.0F));
+    ma_sound_start(&impl_->boundarySfx.sound);
 }
 
 std::size_t AudioSystem::quoteCount() const { return impl_->quotes.size(); }

@@ -70,6 +70,13 @@ constexpr float relicCeilingRockLip = 7.7F;
 // table so it can appear on all four sides without repeating in relicRoomModels()).
 inline constexpr const char* relicCaveWallModelPath = "models/cave_entrance_wall_scan/scene.gltf";
 
+// Library medieval window: on the east wall at gallery level, 3.6 m tall (1.46 m wide).
+constexpr float libraryWindowWallX = 8.66F;
+constexpr float libraryWindowSill = 5.4F;
+constexpr float libraryWindowHeight = 3.6F;
+constexpr float libraryWindowZ = 3.0F;
+[[nodiscard]] Vec3 libraryWindowBase();
+
 // Library table candle cluster: on the reading table beside the magic book set.
 constexpr float libraryTableCandleHeight = 0.28F;
 [[nodiscard]] Vec3 libraryTableCandleBase();

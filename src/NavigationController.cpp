@@ -310,7 +310,7 @@ void NavigationController::onKey(Key key, bool isDown) {
         if (!cameraOverride_) activateView(ViewMode::Perspective);
         break;
     case Key::ToggleScene:
-        if (!cameraOverride_) toggleScene();
+        toggleScene();
         break;
     case Key::ReturnToNavigation:
         if (!cameraOverride_) returnToNavigation();

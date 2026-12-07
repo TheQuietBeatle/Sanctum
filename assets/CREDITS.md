@@ -8,7 +8,8 @@
 | [Magic Ring - Green](https://sketchfab.com/3d-models/magic-ring-green-4ed3858327434583b2bb9e8e4a641a9a) | Relic Room (spell circle) | [Noob Model :D](https://sketchfab.com/koontanch) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [Gothic Structures - Round Version](https://sketchfab.com/3d-models/gothic-structures-round-version-88cdaa95723449d4ab8ee64632a2c91a) | Relic Room (rotunda) | [Samuel Francis Johnson (Oneironauticus)](https://sketchfab.com/oneironauticus) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [Flying Magic Book](https://sketchfab.com/3d-models/flying-magic-book-95ee5c76e08442a5ad00e2b02a8270b9) | Relic Room (spellbook) | [Organization](https://sketchfab.com/organizationx) | [CC-BY-SA-4.0](http://creativecommons.org/licenses/by-sa/4.0/) |
-| [Candle light](https://sketchfab.com/3d-models/candle-light-d9d5ed5de83b4d899ab93f55bdc3d0bc) | Library (on the reading table) | [al0sral0](https://sketchfab.com/al0sral0) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
+| [Stylized Medieval Window](https://sketchfab.com/3d-models/stylized-medieval-window-d1f123d0f1864c7f8f1a338309d2020a) | Library (east wall, gallery level; the moonlight comes through it) | [fresherator2](https://sketchfab.com/fresherator2) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
+| [Candle light](https://sketchfab.com/3d-models/candle-light-d9d5ed5de83b4d899ab93f55bdc3d0bc) | Library (reading table, candelabras, pier/bookcase sconces) | [al0sral0](https://sketchfab.com/al0sral0) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [Cave Entrance Wall Scan](https://sketchfab.com/3d-models/cave-entrance-wall-scan-03ee6f760dbe4c69a02141cb3608acbf) | Relic Room (surrounding rock walls) | [TetraCG](https://sketchfab.com/tetracg) | Sketchfab Standard |
 | [Magic book set](https://sketchfab.com/3d-models/magic-book-set-ee1747b4d426446ba5f14bcf2aec8400) | Library (on the reading table) | [evildeer](https://sketchfab.com/evildeer) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [library](https://sketchfab.com/3d-models/library-7fc61f0d65ee49d0b2904e85d1fa520e) | Library (the whole hall) | [Pasha](https://sketchfab.com/Pasha.) | [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) |
@@ -62,7 +63,8 @@ the shader), not in the file.
 | --- | --- | --- | --- |
 | Medieval Blocks 03 (2K: diff, nor_gl, rough) | Floors | [Poly Haven](https://polyhaven.com/a/medieval_blocks_03) | CC0 |
 | Rock Wall 05 (2K: diff, nor_gl, rough) | Relic Room walls, niches, arches, window frames, picture arches | [Poly Haven](https://polyhaven.com/a/rock_wall_05) | CC0 |
-| Marble Rock 03 (2K: diff, nor_gl, rough; `textures/rocktop`) | Relic Room cave ceiling and stalactites | [Poly Haven](https://polyhaven.com/a/marble_rock_03) | CC0 |
+| Marble Rock 03 (2K: diff, nor_gl, rough; `textures/rocktop`) | Relic Room cave ceiling, stalactites, and backing walls | [Poly Haven](https://polyhaven.com/a/marble_rock_03) | CC0 |
+| Procedural prop textures (`textures/props`: iron, wax, leather, parchment, emerald, door_rim) | Code-built brackets, stands, rising book, altar gem, door rim | Generated for project | CC0 |
 
 The rocktop maps are already 2048 px (kept as delivered: diffuse JPG, OpenGL normal JPG,
 roughness JPG; the set has no AO or height map).

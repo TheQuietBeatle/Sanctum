@@ -237,15 +237,14 @@ void sceneMemoryCutawayShakeAndOverrideKeysWork() {
                "zero shake should disable offset and roll");
     }
 
-    // 4. Keys ignored while camera override is active.
+    // 4. View and reset keys ignored while camera override is active; ToggleScene switches at any time.
     {
         sanctum::NavigationController nav;
         sanctum::CameraFrame cut;
         cut.eye = {4.0F, 3.0F, 2.0F};
         nav.setCameraOverride(cut);
         for (sanctum::Key k : {sanctum::Key::Top, sanctum::Key::Front, sanctum::Key::Side,
-                               sanctum::Key::Perspective, sanctum::Key::ToggleScene,
-                               sanctum::Key::ReturnToNavigation}) {
+                               sanctum::Key::Perspective, sanctum::Key::ReturnToNavigation}) {
             nav.onKey(k, true);
             nav.onKey(k, false);
         }
@@ -254,7 +253,12 @@ void sceneMemoryCutawayShakeAndOverrideKeysWork() {
                    nav.view() == sanctum::ViewMode::Perspective &&
                    nav.perspectiveStyle() == sanctum::PerspectiveStyle::ThirdPerson &&
                    close(nav.camera(1.0F).eye.x, 4.0F),
-               "view, scene, and reset keys should be ignored during a camera override");
+               "view and reset keys should be ignored during a camera override");
+
+        nav.onKey(sanctum::Key::ToggleScene, true);
+        nav.onKey(sanctum::Key::ToggleScene, false);
+        expect(!nav.hasCameraOverride() && nav.scene() == sanctum::SceneId::RelicRoom,
+               "ToggleScene should switch scenes even during a camera override and clear it");
     }
 }
 
@@ -588,13 +592,13 @@ void modelTablesHaveNoRepeats() {
     const std::string dome = "models/wooden_dome_from_longfusi/scene_simplified.gltf";
     const std::string altar = "models/stone_column/scene_altar.gltf";
     const std::string candle = "models/candle_light/scene.gltf";
+    const std::string window = "models/stylized_medieval_window/scene.gltf";
     expect(count(library, "models/torch/scene.gltf") == 1 && count(relic, "models/torch/scene.gltf") == 0,
            "the torch should be used once, in the Library");
     expect(count(library, candle) == 1 && count(relic, candle) == 0,
            "the candle cluster should be used once, in the Library");
-    expect(count(library, "models/stylized_medieval_window/scene.gltf") == 0 &&
-               count(relic, "models/stylized_medieval_window/scene.gltf") == 0,
-           "the medieval window should be removed from the Library");
+    expect(count(library, window) == 1 && count(relic, window) == 0,
+           "the medieval window should be placed once, in the Library");
     expect(count(relic, dome) == 1 && count(library, dome) == 0 &&
                count(library, "models/wooden_dome_from_longfusi/scene.gltf") == 0 &&
                count(relic, "models/wooden_dome_from_longfusi/scene.gltf") == 0,
@@ -605,8 +609,9 @@ void modelTablesHaveNoRepeats() {
     expect(count(library, sanctum::doomModelPath) == 0 && count(relic, sanctum::doomModelPath) == 0 &&
                sanctum::playerModelPath != std::string(sanctum::doomModelPath),
            "Doom is drawn by the stalker (Library only), not from a model table");
-    expect(count(library, sanctum::relicCaveWallModelPath) == 0 && count(relic, sanctum::relicCaveWallModelPath) == 0,
-           "the cave wall scan is drawn for the Relic Room walls, not repeated in a model table");
+    expect(count(library, sanctum::relicCaveWallModelPath) == 0 && count(relic, sanctum::relicCaveWallModelPath) == 0 &&
+               std::string(sanctum::doomModelPath) != std::string(sanctum::relicCaveWallModelPath),
+           "the cave wall scan is drawn for the Relic Room walls only, never in the Library");
     int placedLibrary = 0;
     for (const sanctum::ModelSlot& slot : library) {
         placedLibrary += slot.placed ? 1 : 0;
@@ -614,8 +619,13 @@ void modelTablesHaveNoRepeats() {
             expect(slot.placed && close(slot.position.y, sanctum::libraryTableHeight, 0.001F),
                    "the table candle should stand on the reading table");
         }
+        if (slot.path == window) {
+            expect(slot.placed && close(slot.position.z, sanctum::libraryWindowZ) &&
+                       slot.position.x < sanctum::libraryWindowWallX && slot.position.x > sanctum::libraryWindowWallX - 0.5F,
+                   "the medieval window should be placed on the east wall");
+        }
     }
-    expect(placedLibrary == 5, "the Library table should place 5 models (Doom makes 6)");
+    expect(placedLibrary == 6, "the Library table should place 6 models (Doom makes 7)");
     int placedRelic = 0;
     for (const sanctum::ModelSlot& slot : relic) {
         placedRelic += slot.placed ? 1 : 0;
