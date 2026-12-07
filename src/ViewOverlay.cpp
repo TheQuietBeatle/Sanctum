@@ -5,14 +5,14 @@
 namespace sanctum {
 namespace {
 
-// Purple toolbar styling and spacing, measured in logical window pixels.
+// Sanctum dark toolbar styling and spacing, measured in logical window pixels.
 constexpr float margin = 16.0F;
 constexpr float gap = 8.0F;
 constexpr float buttonHeight = 36.0F;
 constexpr float labelTopOffset = 11.0F;
-constexpr Color inactiveColor{0.10F, 0.07F, 0.16F, 0.92F};
-constexpr Color activeColor{0.39F, 0.22F, 0.62F, 0.98F};
-constexpr Color labelColor{0.96F, 0.92F, 1.0F, 1.0F};
+constexpr Color inactiveColor{0.06F, 0.06F, 0.07F, 0.94F};
+constexpr Color activeColor{0.85F, 0.62F, 0.25F, 0.98F};
+constexpr Color labelColor{0.95F, 0.94F, 0.90F, 1.0F};
 
 constexpr std::array<ViewMode, 4> views{
     ViewMode::Top, ViewMode::Front, ViewMode::Side, ViewMode::Perspective

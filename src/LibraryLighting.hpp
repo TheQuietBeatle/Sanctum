@@ -94,7 +94,7 @@ struct EntranceLight {
 
 struct LibraryLighting {
     glm::vec3 ambient{0.008F, 0.008F, 0.008F};
-    glm::vec3 fogColor{0.01F, 0.01F, 0.015F};
+    glm::vec3 fogColor{0.012F, 0.012F, 0.014F};
     float fogDensity{0.09F}; // exponential: visibility = exp(-density * distance)
     MoonLight moon;
     std::array<CandleLight, 4> candles{};

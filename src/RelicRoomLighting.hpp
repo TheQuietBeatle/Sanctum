@@ -48,12 +48,12 @@ struct LampLight {
 
 struct RelicRoomLighting {
     glm::vec3 ambient{0.008F, 0.008F, 0.008F};
-    glm::vec3 fogColor{0.01F, 0.01F, 0.015F};
+    glm::vec3 fogColor{0.012F, 0.012F, 0.014F};
     float fogDensity{0.07F}; // exponential: visibility = exp(-density * distance)
     RelicMoonLight moon;
-    // Candles: [0] west niche, [1] beside the altar, [2] beside the Location 4 frame,
-    // [3] beside the spellbook. Warm, short range (1.0 / 0.7 / 1.8), flickering.
-    std::array<CandleLight, 4> candles{};
+    // Candles: [0] west wall stand, [1] altar SE, [2] Location 4 stand, [3] spellbook stand,
+    // [4] altar NW, [5] altar NE, [6] altar SW. 7 candles + 1 uplight = 8 (MAX_LIGHTS).
+    std::array<CandleLight, 7> candles{};
     SpotLight spot;
     // Faint warm light just above the altar, reaching the carved ceiling 7 m up (about 1/40
     // of the spotlight's strength on the altar; the carving is only just readable).
@@ -67,9 +67,11 @@ struct RelicRoomLighting {
 namespace relic_props {
 // Candle stand beside the west cave wall at z = 0, just inside the rock face.
 inline glm::vec3 nicheCandleBase() { return {-10.6F, 0.0F, 0.0F}; }
-// Iron candle stand beside the altar (its base is 1.0 m square, blocked circle r 1.0), on the
-// side facing the spawn and the rotunda's gap, just inside the spell circle.
+// Iron candle stands around the altar (outside its 1.0 m blocked circle).
 inline glm::vec3 altarStandBase() { return {1.05F, 0.0F, 0.85F}; }
+inline glm::vec3 altarStandNW() { return {-1.05F, 0.0F, -0.85F}; }
+inline glm::vec3 altarStandNE() { return {0.95F, 0.0F, -0.95F}; }
+inline glm::vec3 altarStandSW() { return {-0.95F, 0.0F, 0.95F}; }
 // Candle stand just in front of the Location 4 arch (x = 10.8, z = 5, opening 1.8 m), by its
 // south pier, outside the walkable area (x > 9).
 inline glm::vec3 pictureStandBase() { return {10.0F, 0.0F, 6.5F}; }
@@ -101,6 +103,15 @@ inline RelicRoomLighting makeRelicRoomLighting() {
     l.candles[3].position = p::spellbookStandBase() + onStand + flame;
     l.candles[3].intensity = 2.6F;
     l.candles[3].seed = 5.3F;
+    l.candles[4].position = p::altarStandNW() + onStand + flame;
+    l.candles[4].intensity = 2.2F;
+    l.candles[4].seed = 0.8F;
+    l.candles[5].position = p::altarStandNE() + onStand + flame;
+    l.candles[5].intensity = 2.2F;
+    l.candles[5].seed = 2.7F;
+    l.candles[6].position = p::altarStandSW() + onStand + flame;
+    l.candles[6].intensity = 2.2F;
+    l.candles[6].seed = 4.5F;
     for (CandleLight& c : l.candles) {
         c.color = {1.0F, 0.55F, 0.2F};
         c.attenuation = {1.0F, 0.7F, 1.8F};

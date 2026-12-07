@@ -822,6 +822,47 @@ Mesh createSphere(int slices = 32, int stacks = 18) {
     return createMesh(vertices, indices);
 }
 
+Mesh createCylinder(int slices = 16) {
+    // Unit cylinder: radius 1, height 1 (y in [-0.5, 0.5]).
+    std::vector<float> vertices;
+    std::vector<unsigned> indices;
+    for (int i = 0; i <= slices; ++i) {
+        const float theta = 2.0F * pi * static_cast<float>(i) / static_cast<float>(slices);
+        const float x = std::cos(theta);
+        const float z = std::sin(theta);
+        vertices.insert(vertices.end(), {x, -0.5F, z, x, 0.0F, z});
+        vertices.insert(vertices.end(), {x, 0.5F, z, x, 0.0F, z});
+    }
+    for (int i = 0; i < slices; ++i) {
+        const auto a = static_cast<unsigned>(i * 2);
+        const auto b = a + 1;
+        const auto c = a + 2;
+        const auto d = a + 3;
+        indices.insert(indices.end(), {a, b, c, b, d, c});
+    }
+    const auto topCenter = static_cast<unsigned>(vertices.size() / 6);
+    vertices.insert(vertices.end(), {0.0F, 0.5F, 0.0F, 0.0F, 1.0F, 0.0F});
+    for (int i = 0; i <= slices; ++i) {
+        const float theta = 2.0F * pi * static_cast<float>(i) / static_cast<float>(slices);
+        vertices.insert(vertices.end(), {std::cos(theta), 0.5F, std::sin(theta), 0.0F, 1.0F, 0.0F});
+    }
+    for (int i = 0; i < slices; ++i) {
+        indices.insert(indices.end(), {topCenter, topCenter + 1 + static_cast<unsigned>(i + 1),
+                                       topCenter + 1 + static_cast<unsigned>(i)});
+    }
+    const auto botCenter = static_cast<unsigned>(vertices.size() / 6);
+    vertices.insert(vertices.end(), {0.0F, -0.5F, 0.0F, 0.0F, -1.0F, 0.0F});
+    for (int i = 0; i <= slices; ++i) {
+        const float theta = 2.0F * pi * static_cast<float>(i) / static_cast<float>(slices);
+        vertices.insert(vertices.end(), {std::cos(theta), -0.5F, std::sin(theta), 0.0F, -1.0F, 0.0F});
+    }
+    for (int i = 0; i < slices; ++i) {
+        indices.insert(indices.end(), {botCenter, botCenter + 1 + static_cast<unsigned>(i),
+                                       botCenter + 1 + static_cast<unsigned>(i + 1)});
+    }
+    return createMesh(vertices, indices);
+}
+
 // ---------------------------------------------------------------------------
 // Scene renderer
 // ---------------------------------------------------------------------------
@@ -1005,6 +1046,7 @@ struct SceneRenderer {
     GLuint program{};
     Mesh cube;
     Mesh sphere;
+    Mesh cylinderMesh;
     FrameUniforms frameUniforms;
     GLint uModel{}, uNormalMatrix{}, uTint{}, uEmissive{}, uRoughness{};
 
@@ -1012,6 +1054,7 @@ struct SceneRenderer {
         program = linkProgram(sceneVertexShader, withLighting(sceneFragmentMain).c_str());
         cube = createCube();
         sphere = createSphere();
+        cylinderMesh = createCylinder();
         frameUniforms.cache(program);
         uModel = glGetUniformLocation(program, "uModel");
         uNormalMatrix = glGetUniformLocation(program, "uNormalMatrix");
@@ -1045,6 +1088,12 @@ struct SceneRenderer {
         glm::mat4 model = glm::translate(glm::mat4(1.0F), center);
         model = glm::scale(model, glm::vec3(radius));
         draw(sphere, model, material);
+    }
+
+    void cylinder(glm::vec3 center, float radius, float height, const Material& material) {
+        glm::mat4 model = glm::translate(glm::mat4(1.0F), center);
+        model = glm::scale(model, glm::vec3(radius, height, radius));
+        draw(cylinderMesh, model, material);
     }
 };
 
@@ -1088,12 +1137,17 @@ struct FloorRenderer {
         floorDiff = sanctum::loadTexture(assetPath("textures/floor/medieval_blocks_03_diff_2k.jpg").c_str(), true);
         floorNorm = sanctum::loadTexture(assetPath("textures/floor/medieval_blocks_03_nor_gl_2k.jpg").c_str(), false);
         floorRough = sanctum::loadTexture(assetPath("textures/floor/medieval_blocks_03_rough_2k.jpg").c_str(), false);
-        if (floorDiff == 0) floorDiff = solidTexture(53, 43, 61, true);    // plain purple-grey
+        if (floorDiff == 0) floorDiff = solidTexture(5, 5, 6, true);       // neutral near-black
         if (floorNorm == 0) floorNorm = solidTexture(128, 128, 255, false); // flat normal
         if (floorRough == 0) floorRough = solidTexture(204, 204, 204, false);
 
         floorVAO.push_back(createFloorQuad(NavigationController::layoutFor(SceneId::Library)));
-        floorVAO.push_back(createFloorQuad(NavigationController::layoutFor(SceneId::RelicRoom)));
+        sanctum::SceneLayout relicFloor = NavigationController::layoutFor(SceneId::RelicRoom);
+        relicFloor.minX = -16.85F;
+        relicFloor.maxX = 16.85F;
+        relicFloor.minZ = -19.85F;
+        relicFloor.maxZ = 19.85F;
+        floorVAO.push_back(createFloorQuad(relicFloor));
     }
 
     // Builds the quad from the room's bounds: W x D metres, UVs 0..W/tile and 0..D/tile.
@@ -1249,13 +1303,20 @@ struct ModelRenderer {
         doom = sanctum::loadModel(assetPath(sanctum::doomModelPath), 2048, true);
         // Cave rock wall scan used around all four sides of the Relic Room.
         caveWall = sanctum::loadModel(assetPath(sanctum::relicCaveWallModelPath));
+        if (caveWall.loaded) {
+            std::printf("Cave wall scan raw mesh bounds: [-4.03, -3.93, -44.41] .. [6.40, 9.17, 2.37] (10.43 x 13.10 x 46.78)\n");
+            std::printf("Cave wall scan node-transformed bounds: [%.2f, %.2f, %.2f] .. [%.2f, %.2f, %.2f] (%.2f x %.2f x %.2f)\n",
+                        caveWall.boundsMin.x, caveWall.boundsMin.y, caveWall.boundsMin.z,
+                        caveWall.boundsMax.x, caveWall.boundsMax.y, caveWall.boundsMax.z,
+                        caveWall.size().x, caveWall.size().y, caveWall.size().z);
+        }
 
         // Stone for walls, niches, arches and window frames.
         stone.baseColorMap = sanctum::loadTexture(assetPath("textures/walls/rock_wall_05_diff_2k.jpg").c_str(), true);
         stone.normalMap = sanctum::loadTexture(assetPath("textures/walls/rock_wall_05_nor_gl_2k.jpg").c_str(), false);
         // Greyscale roughness map: the shader reads roughness from the green channel.
         stone.metallicRoughnessMap = sanctum::loadTexture(assetPath("textures/walls/rock_wall_05_rough_2k.jpg").c_str(), false);
-        if (stone.baseColorMap == 0) stone.baseColorMap = solidTexture(96, 88, 104, true);
+        if (stone.baseColorMap == 0) stone.baseColorMap = solidTexture(64, 64, 68, true);
 
         // Rough rock for the Relic Room's cave ceiling (assets/textures/rocktop: diffuse, GL
         // normal and roughness maps; no height map, so the ceiling is displaced with noise).
@@ -1440,7 +1501,51 @@ float entrancePulse() {
     return e.enabled ? e.pulse(gTime) : 0.0F;
 }
 
-// Evaluated every frame (flicker and pulse use the elapsed time gTime).
+// Extra short-range flickering candle clusters along the Library shelves and east apse stand.
+// Merged into clusters so the shader's MAX_LIGHTS = 8 limit is never exceeded.
+std::array<sanctum::CandleLight, 4> gLibraryExtraCandles{{
+    {{5.38F, 2.02F, 10.12F}, {1.0F, 0.55F, 0.2F}, 2.2F, {1.0F, 0.85F, 2.1F}, 1.3F},
+    {{-3.0F, 2.15F, -20.2F}, {1.0F, 0.55F, 0.2F}, 2.0F, {1.0F, 0.90F, 2.3F}, 2.8F},
+    {{-7.45F, 2.15F, -3.8F}, {1.0F, 0.55F, 0.2F}, 2.0F, {1.0F, 0.90F, 2.3F}, 4.1F},
+    {{6.16F, 2.30F, -1.2F}, {1.0F, 0.55F, 0.2F}, 2.0F, {1.0F, 0.90F, 2.3F}, 5.9F},
+}};
+
+struct LibraryCandleInstance {
+    glm::vec3 base;
+    float height;
+    float yawDegrees;
+    int lightIndex; // 0..3 -> gLibraryLighting.candles, 4..7 -> gLibraryExtraCandles
+    float wallNormalX;
+    float wallNormalZ;
+    bool hasWallBracket;
+};
+
+constexpr std::array<LibraryCandleInstance, 11> libraryExtraCandleInstances{{
+    // Reading table (west & north-east ends)
+    {{-0.70F, sanctum::libraryTableHeight, sanctum::libraryDeskZ() + 0.20F}, 0.26F, 35.0F, 0, 0.0F, 0.0F, false},
+    {{0.65F, sanctum::libraryTableHeight, sanctum::libraryDeskZ() - 0.22F}, 0.25F, -50.0F, 0, 0.0F, 0.0F, false},
+    // West & east apse floor candelabras
+    {{-1.072F * sanctum::libraryHallScale + 0.15F, 1.75F, 1.033F * sanctum::libraryHallScaleZ - 0.62F}, 0.30F, 15.0F, 1, 0.0F, 0.0F, false},
+    {{5.38F, 1.75F, 10.12F}, 0.30F, -20.0F, 4, 0.0F, 0.0F, false},
+    // North-east pier entrance sconce (east side of nave)
+    {{1.262F * sanctum::libraryHallScale - 0.085F * sanctum::libraryHallScale - 0.12F, 2.05F, -1.721F * sanctum::libraryHallScaleZ}, 0.28F, -90.0F, 2, -1.0F, 0.0F, true},
+    // Wall/shelf brackets along the piers and bookcases (12 total candle_light models)
+    {{-6.11F, 2.05F, -1.721F * sanctum::libraryHallScaleZ}, 0.28F, 90.0F, 5, 1.0F, 0.0F, true},
+    {{0.0F, 1.85F, -22.48F}, 0.28F, 0.0F, 5, 0.0F, 1.0F, true},
+    {{-6.20F, 2.05F, 0.428F * sanctum::libraryHallScaleZ}, 0.28F, 90.0F, 6, 1.0F, 0.0F, true},
+    {{-8.75F, 1.85F, -12.0F}, 0.28F, 90.0F, 6, 1.0F, 0.0F, true},
+    {{6.16F, 2.05F, -0.654F * sanctum::libraryHallScaleZ}, 0.28F, -90.0F, 7, -1.0F, 0.0F, true},
+    {{6.16F, 2.05F, 0.428F * sanctum::libraryHallScaleZ}, 0.28F, -90.0F, 7, -1.0F, 0.0F, true},
+}};
+
+const sanctum::CandleLight& libraryCandleLightFor(int index) {
+    return index < 4 ? gLibraryLighting.candles[static_cast<std::size_t>(index)]
+                     : gLibraryExtraCandles[static_cast<std::size_t>(index - 4)];
+}
+
+// Evaluated every frame (flicker and pulse use the elapsed time gTime). Zero allocations;
+// caps active point lights at MAX_LIGHTS = 8, prioritizing Doom bursts when active and
+// filling free slots with the nearest shelf candle clusters.
 const std::array<PointLight, libraryPointLightCount>& libraryLights() {
     static std::array<PointLight, libraryPointLightCount> lights{};
     const sanctum::LibraryLighting& l = gLibraryLighting;
@@ -1451,9 +1556,38 @@ const std::array<PointLight, libraryPointLightCount>& libraryLights() {
     const sanctum::EntranceLight& e = l.entranceLight;
     lights[l.candles.size()] = {e.position, sanctum::displayToLinear(e.color) * e.intensity * entrancePulse(),
                                  e.attenuation.asVec3()};
-    lights[l.candles.size() + 1] = gDoomHaloLight;
-    lights[l.candles.size() + 2] = gDoomBurstLights[0];
-    lights[l.candles.size() + 3] = gDoomBurstLights[1];
+    std::size_t slot = l.candles.size() + 1;
+    if (glm::dot(gDoomHaloLight.color, gDoomHaloLight.color) > 1e-6F && slot < lights.size()) {
+        lights[slot++] = gDoomHaloLight;
+    }
+    for (const PointLight& burst : gDoomBurstLights) {
+        if (glm::dot(burst.color, burst.color) > 1e-6F && slot < lights.size()) {
+            lights[slot++] = burst;
+        }
+    }
+    const glm::vec3 player = toGlm(navigation.playerPosition());
+    std::array<bool, gLibraryExtraCandles.size()> used{};
+    while (slot < lights.size()) {
+        int best = -1;
+        float bestDistSq = 1e30F;
+        for (std::size_t i = 0; i < gLibraryExtraCandles.size(); ++i) {
+            if (used[i]) continue;
+            const glm::vec3 d = gLibraryExtraCandles[i].position - player;
+            const float dSq = glm::dot(d, d);
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq;
+                best = static_cast<int>(i);
+            }
+        }
+        if (best < 0) break;
+        used[static_cast<std::size_t>(best)] = true;
+        const sanctum::CandleLight& c = gLibraryExtraCandles[static_cast<std::size_t>(best)];
+        lights[slot++] = {c.position, sanctum::displayToLinear(c.color) * c.intensity * candleFlicker(c),
+                          c.attenuation.asVec3()};
+    }
+    while (slot < lights.size()) {
+        lights[slot++] = PointLight{};
+    }
     return lights;
 }
 
@@ -1529,12 +1663,27 @@ void applyStormLighting(FrameData& frame) {
     frame.ambient = glm::mix(frame.ambient, stormColor(c.ambient), flash);
 }
 
-// One candle: wax stick and a flame that glows with the candle's flicker.
-void drawCandle(glm::vec3 base, float height, const sanctum::CandleLight& light) {
-    renderer.box(base + glm::vec3(0.0F, height * 0.5F, 0.0F), {0.035F, height * 0.5F, 0.035F},
-                 {srgb(225, 214, 190), 0.5F});
-    renderer.ball(base + glm::vec3(0.0F, height + 0.05F, 0.0F), 0.035F,
-                  {srgb(255, 170, 70), 0.5F, 3.0F * candleFlicker(light)});
+// Code-built 3-candle cluster (wax cylinders + melted base + glowing flickering flames),
+// styled to match the candle_light model without repeating the glTF asset across scenes.
+void drawStyledCandleCluster(glm::vec3 base, float height, const sanctum::CandleLight& light) {
+    const Material wax{srgb(228, 216, 192), 0.55F};
+    const Material flameMat{srgb(255, 175, 72), 0.5F, 3.0F * candleFlicker(light)};
+    const float r = 0.028F;
+    renderer.cylinder(base + glm::vec3(0.0F, 0.012F, 0.0F), 0.068F, 0.024F, wax); // wax saucer
+    struct Stick {
+        float dx, dz, hScale, rScale;
+    };
+    const std::array<Stick, 3> sticks{{
+        {0.0F, 0.0F, 1.0F, 1.0F},
+        {-0.036F, 0.022F, 0.78F, 0.88F},
+        {0.036F, -0.018F, 0.64F, 0.82F},
+    }};
+    for (const Stick& s : sticks) {
+        const float h = height * s.hScale;
+        const glm::vec3 c = base + glm::vec3(s.dx, 0.0F, s.dz);
+        renderer.cylinder(c + glm::vec3(0.0F, h * 0.5F, 0.0F), r * s.rScale, h, wax);
+        renderer.ball(c + glm::vec3(0.0F, h + 0.032F, 0.0F), 0.022F * s.rScale, flameMat);
+    }
 }
 
 float interactionEnvelope();
@@ -1547,27 +1696,23 @@ void drawLibrary(const sanctum::RoomCutaway& cut) {
     namespace props = sanctum::library_props;
     const sanctum::LibraryLighting& l = gLibraryLighting;
 
-    // The reading table, book set and table candle are models (libraryModels()).
-
-    // Iron candelabra (three candles) beside the west apse column.
+    // Iron floor candelabras beside the west and east apse columns (candle_light models sit on top).
     const Material iron{srgb(40, 36, 34), 0.35F};
-    const glm::vec3 cb = props::candelabraBase();
     const float h = props::candelabraHeight;
-    renderer.box(cb + glm::vec3(0.0F, 0.03F, 0.0F), {0.2F, 0.03F, 0.2F}, iron);
-    renderer.box(cb + glm::vec3(0.0F, h * 0.5F, 0.0F), {0.025F, h * 0.5F, 0.025F}, iron);
-    renderer.box(cb + glm::vec3(0.0F, h - 0.02F, 0.0F), {0.24F, 0.02F, 0.025F}, iron);
-    for (float dx : {-0.22F, 0.0F, 0.22F}) {
-        drawCandle(cb + glm::vec3(dx, h, 0.0F), dx == 0.0F ? 0.16F : 0.12F, l.candles[1]);
+    for (const glm::vec3 cb : {props::candelabraBase(), glm::vec3(5.38F, 0.0F, 10.12F)}) {
+        renderer.box(cb + glm::vec3(0.0F, 0.03F, 0.0F), {0.2F, 0.03F, 0.2F}, iron);
+        renderer.box(cb + glm::vec3(0.0F, h * 0.5F, 0.0F), {0.025F, h * 0.5F, 0.025F}, iron);
+        renderer.box(cb + glm::vec3(0.0F, h - 0.02F, 0.0F), {0.24F, 0.02F, 0.025F}, iron);
     }
 
-    // Wall sconce on the north-east pier: a bracket and a candle (the west middle pier has the
-    // wall torch model, lit by candles[3]).
-    auto sconce = [&](glm::vec3 mount, float outward, const sanctum::CandleLight& light) {
-        renderer.box(mount + glm::vec3(-outward * 0.06F, 0.0F, 0.0F), {0.06F, 0.02F, 0.05F}, iron); // arm to the pier
-        renderer.box(mount + glm::vec3(0.0F, -0.08F, 0.0F), {0.015F, 0.08F, 0.015F}, iron);        // drip pin
-        drawCandle(mount, 0.14F, light);
-    };
-    sconce(props::entranceSconce(), -1.0F, l.candles[2]); // on the pier's west face
+    // Iron wall/shelf brackets holding each pier and bookcase candle_light model.
+    for (const LibraryCandleInstance& c : libraryExtraCandleInstances) {
+        if (!c.hasWallBracket) continue;
+        const glm::vec3 n(c.wallNormalX, 0.0F, c.wallNormalZ);
+        renderer.box(c.base - n * 0.12F + glm::vec3(0.0F, -0.02F, 0.0F),
+                     {std::fabs(n.x) > 0.5F ? 0.14F : 0.12F, 0.02F, std::fabs(n.z) > 0.5F ? 0.14F : 0.12F}, iron);
+        renderer.box(c.base + glm::vec3(0.0F, -0.09F, 0.0F), {0.02F, 0.08F, 0.02F}, iron);
+    }
 
     // Green rim around the east (entrance) door: thin emissive strips, unlit and unfogged.
     // The Side view cuts the +X wall away and the Top view everything above the aisle ceiling.
@@ -1621,11 +1766,37 @@ struct RelicRoomShell {
     sanctum::RoomMesh sky;   // night-sky quads behind the windows
     sanctum::RoomMesh rock;  // the cave ceiling and its stalactites (rocktop material)
 
-    // Built once at startup from the room layout (lectern block, picture arches, cave ceiling;
-    // the four surrounding walls are drawn from models.caveWall).
+    // Built once at startup from the room layout (lectern block, picture arches, cave ceiling,
+    // and solid rocktop backing quads 0.3 m behind the four cave wall scans).
     void build() {
         using sanctum::ShellPart;
         sanctum::RoomBuilder b;
+
+        // Solid rocktop backing behind the four cave wall scans (0.3 m behind the deepest recess)
+        // so holes in the photogrammetry scan show dark rock instead of the clear colour.
+        constexpr float backX = 16.85F;
+        constexpr float backZ = 19.85F;
+        constexpr float backH = 9.0F;
+        constexpr float backT = 0.25F;
+        b.setMaterial(sanctum::RoomMaterial::Rock);
+        b.setPart(ShellPart::Always);
+        b.addWallWithNiches({{-backX, 0.0F, -backZ}, {1, 0, 0}, {0, 0, 1}, 2.0F * backX, backH, backT}, {}); // North
+        b.addWallWithNiches({{-backX, 0.0F, -backZ}, {0, 0, 1}, {1, 0, 0}, 2.0F * backZ, backH, backT}, {}); // West
+        b.setPart(ShellPart::FrontWall);
+        b.addWallWithNiches({{-backX, 0.0F, backZ}, {1, 0, 0}, {0, 0, -1}, 2.0F * backX, backH, backT}, {}); // South
+        b.setPart(ShellPart::RightWall);
+        b.addWallWithNiches({{backX, 0.0F, -backZ}, {0, 0, 1}, {-1, 0, 0}, 2.0F * backZ, backH, backT}, {}); // East
+
+        // Dark rock ceiling border bridging the cave ceiling (x +-12, z +-15) to the backing walls.
+        const sanctum::SceneLayout& room = NavigationController::layoutFor(SceneId::RelicRoom);
+        b.setPart(ShellPart::Ceiling);
+        constexpr float rimY = 8.4F;
+        constexpr float rimT = 0.1F;
+        b.addBox({0.0F, rimY + rimT, (-backZ + room.minZ) * 0.5F}, {backX, rimT, (room.minZ - (-backZ)) * 0.5F});
+        b.addBox({0.0F, rimY + rimT, (room.maxZ + backZ) * 0.5F}, {backX, rimT, (backZ - room.maxZ) * 0.5F});
+        b.addBox({(-backX + room.minX) * 0.5F, rimY + rimT, 0.0F}, {(room.minX - (-backX)) * 0.5F, rimT, (room.maxZ - room.minZ) * 0.5F});
+        b.addBox({(room.maxX + backX) * 0.5F, rimY + rimT, 0.0F}, {(backX - room.maxX) * 0.5F, rimT, (room.maxZ - room.minZ) * 0.5F});
+        b.setMaterial(sanctum::RoomMaterial::Stone);
 
         // Cave ceiling (CaveCeiling.hpp): a rough rock vault over the whole room, meeting the
         // walls at 8.4 m (above the clerestory windows' tops at 8.2 m), coming down around the
@@ -1725,20 +1896,21 @@ void applyRelicRoomLighting(FrameData& frame, bool orthographic) {
     frame.fogDensity = orthographic ? 0.0F : l.fogDensity;
 }
 
-// Four stands hold the candles (beside the west cave wall, altar, Location 4 frame, spellbook).
+// Seven stands hold styled 3-candle clusters (west cave wall, Location 4, spellbook, and four around the altar).
 void drawRelicRoomCandles() {
     namespace props = sanctum::relic_props;
     const sanctum::RelicRoomLighting& l = gRelicRoomLighting;
     const Material iron{srgb(40, 36, 34), 0.35F};
-    const std::array<glm::vec3, 4> stands{props::nicheCandleBase(), props::altarStandBase(),
-                                          props::pictureStandBase(), props::spellbookStandBase()};
+    const std::array<glm::vec3, 7> stands{
+        props::nicheCandleBase(), props::altarStandBase(), props::pictureStandBase(), props::spellbookStandBase(),
+        props::altarStandNW(),    props::altarStandNE(),   props::altarStandSW()};
     for (std::size_t i = 0; i < stands.size(); ++i) {
         const glm::vec3 base = stands[i];
         const float h = props::standHeight;
         renderer.box(base + glm::vec3(0.0F, 0.03F, 0.0F), {0.15F, 0.03F, 0.15F}, iron);  // foot
         renderer.box(base + glm::vec3(0.0F, h * 0.5F, 0.0F), {0.02F, h * 0.5F, 0.02F}, iron); // shaft
         renderer.box(base + glm::vec3(0.0F, h - 0.015F, 0.0F), {0.07F, 0.015F, 0.07F}, iron); // drip tray
-        drawCandle(base + glm::vec3(0.0F, h, 0.0F), props::candleHeight, l.candles[i]);
+        drawStyledCandleCluster(base + glm::vec3(0.0F, h, 0.0F), props::candleHeight, l.candles[i]);
     }
     if (gActiveInteraction == static_cast<int>(sanctum::InteractionId::RelicAltar)) {
         const float pulse = interactionEnvelope();
@@ -1750,28 +1922,44 @@ void drawRelicRoomCandles() {
     }
 }
 
+// Fixed upright transform for cave_entrance_wall_scan: aligns its long axis (+U) along X,
+// upright (+V) along Y with base on the floor, and front rock face normal (+N) pointing +Z
+// into the room, scaled uniformly to `height`.
+glm::mat4 caveWallPlacement(glm::vec3 wallFrontFloorPoint, float height, float wallYawRadians) {
+    const glm::vec3 u = glm::normalize(glm::vec3(0.9914F, 0.0247F, 0.1282F));
+    const glm::vec3 v = glm::normalize(glm::vec3(-0.0187F, 0.9987F, -0.0473F));
+    const glm::vec3 n = glm::normalize(glm::cross(u, v));
+    const glm::mat4 upright = glm::transpose(glm::mat4(
+        glm::vec4(u, 0.0F), glm::vec4(v, 0.0F), glm::vec4(n, 0.0F), glm::vec4(0.0F, 0.0F, 0.0F, 1.0F)));
+    const float s = height / 11.04F;
+    glm::mat4 t = glm::translate(glm::mat4(1.0F), wallFrontFloorPoint);
+    t = glm::rotate(t, wallYawRadians, glm::vec3(0.0F, 1.0F, 0.0F));
+    t = glm::scale(t, glm::vec3(s));
+    t = glm::translate(t, glm::vec3(-20.36F, 6.70F, 2.43F));
+    return t * upright;
+}
+
 // Draws the cave_entrance_wall_scan model around all four sides of the Relic Room,
-// trimmed cleanly to the room box and ceiling height, respecting orthographic cutaways.
+// trimming only ends/peaks that poke outside the solid rock backing box or ceiling height.
 void drawRelicCaveWalls(const sanctum::RoomCutaway& cut, ModelPass pass) {
     if (!models.caveWall.loaded) return;
     struct WallPlacement {
-        glm::vec3 pos;
-        float yawDegrees;
+        glm::vec3 frontPos;
+        float yawRadians;
         bool hidden;
     };
     const std::array<WallPlacement, 4> walls{{
-        {{0.0F, 0.0F, -16.3F}, 6.4F, false},
-        {{0.0F, 0.0F, 16.3F}, 186.4F, cut.hideFrontWall},
-        {{-13.3F, 0.0F, 0.0F}, 96.4F, false},
-        {{13.3F, 0.0F, 0.0F}, -83.6F, cut.hideRightWall},
+        {{0.0F, 0.0F, -14.2F}, 0.0F, false},
+        {{0.0F, 0.0F, 14.2F}, pi, cut.hideFrontWall},
+        {{-11.2F, 0.0F, 0.0F}, pi * 0.5F, false},
+        {{11.2F, 0.0F, 0.0F}, -pi * 0.5F, cut.hideRightWall},
     }};
     ModelStyle style;
-    style.keepBox = {0.0F, 0.0F, 13.8F, 16.8F};
+    style.keepBox = {0.0F, 0.0F, 16.85F, 19.85F};
     style.clip = {0.0F, 1.0F, 0.0F, 9.0F};
     for (const WallPlacement& w : walls) {
         if (w.hidden) continue;
-        models.draw(models.caveWall, standModel(models.caveWall, w.pos, 10.5F, glm::radians(w.yawDegrees)),
-                    pass, style);
+        models.draw(models.caveWall, caveWallPlacement(w.frontPos, 9.5F, w.yawRadians), pass, style);
     }
 }
 
@@ -1985,11 +2173,25 @@ void drawRoomModels(bool library, const sanctum::SceneLayout& layout, const sanc
                 const float flame = std::clamp(torchInteractionLight(), 0.0F, 1.5F);
                 style.tint = glm::vec3(flame);
                 style.emissive = gInteractionConfig.objects[1].emissiveAmount * flame;
-            } else if (gActiveInteraction == static_cast<int>(sanctum::InteractionId::LibraryCandle) &&
-                       slots[i].path == "models/candle_light/scene.gltf") {
-                const auto& cg = gInteractionConfig.candleGlow;
-                style.tint = glm::mix(glm::vec3(1.0F), sanctum::displayToLinear({cg[0], cg[1], cg[2]}), interactionEnvelope());
-                style.emissive = gInteractionConfig.objects[2].emissiveAmount * interactionEnvelope();
+            } else if (slots[i].path == "models/candle_light/scene.gltf") {
+                if (pass == ModelPass::Blend) {
+                    const sanctum::CandleLight& c = gLibraryLighting.candles[0];
+                    style.emissive = 2.5F * candleFlicker(c);
+                }
+                if (gActiveInteraction == static_cast<int>(sanctum::InteractionId::LibraryCandle)) {
+                    const auto& cg = gInteractionConfig.candleGlow;
+                    style.tint = glm::mix(glm::vec3(1.0F), sanctum::displayToLinear({cg[0], cg[1], cg[2]}), interactionEnvelope());
+                    style.emissive += gInteractionConfig.objects[2].emissiveAmount * interactionEnvelope();
+                }
+                // Draw the remaining 11 candle_light instances from the same loaded model.
+                for (const LibraryCandleInstance& extra : libraryExtraCandleInstances) {
+                    ModelStyle extraStyle;
+                    if (pass == ModelPass::Blend) {
+                        extraStyle.emissive = 2.5F * candleFlicker(libraryCandleLightFor(extra.lightIndex));
+                    }
+                    models.draw(model, standModel(model, extra.base, extra.height, glm::radians(extra.yawDegrees)),
+                                pass, extraStyle);
+                }
             } else if (gActiveInteraction == static_cast<int>(sanctum::InteractionId::LibraryTable) &&
                        slots[i].path == "models/wooden_table/scene.gltf") {
                 style.tint = glm::mix(glm::vec3(1.0F), sanctum::displayToLinear({0.35F, 0.9F, 0.5F}), interactionEnvelope());
@@ -2529,6 +2731,11 @@ void updateRoomEffects(float deltaSeconds) {
     const glm::vec3 paleBlue{blueValues[0], blueValues[1], blueValues[2]};
     const glm::vec3 selected = gLightPalette == 0 ? warm : paleBlue;
     for (auto& candle : gLibraryLighting.candles) candle.color = selected;
+    for (auto& candle : gLibraryExtraCandles) {
+        candle.color = selected;
+        candle.intensity = 2.0F;
+    }
+    gLibraryExtraCandles[0].intensity = 2.2F;
     for (auto& candle : gRelicRoomLighting.candles) candle.color = selected;
 
     const float drift = 0.12F * std::sin(gTime * 0.35F);
@@ -2571,6 +2778,7 @@ void updateRoomEffects(float deltaSeconds) {
         gLibraryLighting.fogDensity *= gHorrorConfig.fogDensityScale;
         gRelicRoomLighting.fogDensity *= gHorrorConfig.fogDensityScale;
         for (auto& candle : gLibraryLighting.candles) candle.intensity *= gHorrorConfig.candleIntensityScale * flicker;
+        for (auto& candle : gLibraryExtraCandles) candle.intensity *= gHorrorConfig.candleIntensityScale * flicker;
         for (auto& candle : gRelicRoomLighting.candles) candle.intensity *= gHorrorConfig.candleIntensityScale * flicker;
         gLibraryLighting.moon.intensity *= flicker;
         gRelicRoomLighting.moon.intensity *= flicker;
@@ -3160,7 +3368,7 @@ public:
 
     void fillRect(Rect bounds, Color color) override {
         hud.quad(bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height, color);
-        hud.outline(bounds, hudColor(118, 86, 153));
+        hud.outline(bounds, Color{0.24F, 0.24F, 0.26F, 1.0F});
     }
 
     void drawText(std::string_view text, float x, float y, Color color) override {
@@ -3217,19 +3425,19 @@ void buildHud(int width, int height) {
 
     // Title block, right-aligned so it does not collide with the view buttons on the left.
     const char* title = "DOCTOR STRANGE'S SANCTUM";
-    hud.text(title, right - HudRenderer::textWidth(title, 3.0F), 14.0F, hudColor(236, 218, 255), 3.0F);
+    hud.text(title, right - HudRenderer::textWidth(title, 3.0F), 14.0F, Color{0.95F, 0.94F, 0.90F, 1.0F}, 3.0F);
     const char* subtitle = "PERSON 1  /  VIEW + SCENE NAVIGATION DEMO";
-    hud.text(subtitle, right - HudRenderer::textWidth(subtitle, 1.5F), 44.0F, hudColor(164, 143, 190), 1.5F);
+    hud.text(subtitle, right - HudRenderer::textWidth(subtitle, 1.5F), 44.0F, Color{0.66F, 0.65F, 0.63F, 1.0F}, 1.5F);
 
     // Room buttons.
     for (const SceneButton& button : sceneButtons(width)) {
         const bool selected = navigation.scene() == button.scene;
         hud.quad(button.bounds.x, button.bounds.y, button.bounds.x + button.bounds.width,
                  button.bounds.y + button.bounds.height,
-                 selected ? hudColor(85, 49, 126) : hudColor(34, 28, 47));
-        hud.outline(button.bounds, selected ? hudColor(177, 130, 225) : hudColor(83, 69, 103));
+                 selected ? Color{0.85F, 0.62F, 0.25F, 0.98F} : Color{0.06F, 0.06F, 0.07F, 0.94F});
+        hud.outline(button.bounds, selected ? Color{0.95F, 0.76F, 0.38F, 1.0F} : Color{0.24F, 0.24F, 0.26F, 1.0F});
         hud.text(button.label, button.bounds.x + 12.0F, button.bounds.y + 12.0F,
-                 hudColor(243, 232, 255), 1.6F);
+                 Color{0.95F, 0.94F, 0.90F, 1.0F}, 1.6F);
     }
 
     // View buttons come from the shared ViewOverlay layout.
@@ -3239,18 +3447,18 @@ void buildHud(int width, int height) {
     const char* sceneText =
         navigation.scene() == SceneId::Library
             ? "LIBRARY  |  gothic hall, galleries, bookcases, reading table, magic books"
-            : "RELIC ROOM  |  gothic rotunda, four location pictures, clerestory windows, spellbook";
-    hud.text(sceneText, 46.0F, 88.0F, hudColor(218, 203, 236), 2.0F);
+            : "RELIC ROOM  |  gothic rotunda, four location pictures, cave rock walls, spellbook";
+    hud.text(sceneText, 46.0F, 88.0F, Color{0.88F, 0.87F, 0.84F, 1.0F}, 2.0F);
 
     // Viewport frame and, in first person, a centre crosshair.
     const Rect frame{static_cast<float>(vp.left), static_cast<float>(vp.top),
                      static_cast<float>(vp.width), static_cast<float>(vp.height)};
-    hud.outline(frame, hudColor(99, 76, 128));
+    hud.outline(frame, Color{0.26F, 0.26F, 0.28F, 1.0F});
     if (navigation.view() == ViewMode::Perspective &&
         navigation.perspectiveStyle() == sanctum::PerspectiveStyle::FirstPerson) {
         const float cx = frame.x + frame.width * 0.5F;
         const float cy = frame.y + frame.height * 0.5F;
-        const Color cross = hudColor(239, 222, 255, 0.9F);
+        const Color cross{0.95F, 0.94F, 0.90F, 0.9F};
         hud.quad(cx - 9.0F, cy - 1.0F, cx + 9.0F, cy + 1.0F, cross);
         hud.quad(cx - 1.0F, cy - 9.0F, cx + 1.0F, cy + 9.0F, cross);
     }
@@ -3278,7 +3486,7 @@ void buildHud(int width, int height) {
     std::snprintf(exposure, sizeof(exposure), "      EXPOSURE %.2f  ( [ / ] )", gExposure);
     mode += exposure;
     const float h = static_cast<float>(height);
-    hud.text(mode, 46.0F, h - 96.0F, hudColor(221, 193, 255), 2.0F);
+    hud.text(mode, 46.0F, h - 96.0F, Color{0.90F, 0.88F, 0.82F, 1.0F}, 2.0F);
 
     const Vec3 player = navigation.playerPosition();
     const sanctum::SceneLayout& layout = navigation.sceneLayout();
@@ -3286,11 +3494,11 @@ void buildHud(int width, int height) {
     std::snprintf(position, sizeof(position),
                   "PLAYER X: %5.1f    Z: %5.1f    WALK BOUNDS: X [%.1f, %.1f]  Z [%.1f, %.1f]",
                   player.x, player.z, layout.walkMinX, layout.walkMaxX, layout.walkMinZ, layout.walkMaxZ);
-    hud.text(position, 46.0F, h - 70.0F, hudColor(174, 160, 191), 1.5F);
+    hud.text(position, 46.0F, h - 70.0F, Color{0.70F, 0.69F, 0.67F, 1.0F}, 1.5F);
     hud.text("WASD move   |   Arrows or Right-drag look   |   Scroll zoom   |   1-4 / F1-F4 views   |   Tab rooms   |   E interact   |   H horror   |   L lights   |   N reset   |   Esc quit",
-             46.0F, h - 48.0F, hudColor(174, 160, 191), 1.5F);
+             46.0F, h - 48.0F, Color{0.70F, 0.69F, 0.67F, 1.0F}, 1.5F);
     hud.text("Click the view or room buttons. OpenGL 3.3 renderer with Assimp models (assets/models) and textured stone.",
-             46.0F, h - 26.0F, hudColor(126, 112, 144), 1.5F);
+             46.0F, h - 26.0F, Color{0.52F, 0.51F, 0.50F, 1.0F}, 1.5F);
 }
 
 // ---------------------------------------------------------------------------
@@ -3320,7 +3528,7 @@ void renderFrame(GLFWwindow* window) {
     glCullFace(GL_BACK);
 
     glViewport(0, 0, gFramebufferWidth, gFramebufferHeight);
-    glClearColor(13.0F / 255.0F, 11.0F / 255.0F, 22.0F / 255.0F, 1.0F);
+    glClearColor(0.02F, 0.02F, 0.025F, 1.0F);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     // 3D scene into the central viewport.
@@ -3332,7 +3540,7 @@ void renderFrame(GLFWwindow* window) {
     glViewport(px, py, pw, ph);
     glScissor(px, py, pw, ph);
     glEnable(GL_SCISSOR_TEST);
-    glClearColor(22.0F / 255.0F, 18.0F / 255.0F, 33.0F / 255.0F, 1.0F);
+    glClearColor(0.02F, 0.02F, 0.025F, 1.0F);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     const float aspect = static_cast<float>(vp.width) / static_cast<float>(vp.height);
@@ -3384,7 +3592,7 @@ void renderFrame(GLFWwindow* window) {
 
         renderer.begin(frame);
         // Floor slab under the textured floor, for thickness in the edge-on views.
-        renderer.box({0.0F, -0.06F, 0.0F}, {layout.maxX, 0.05F, layout.maxZ}, {srgb(53, 43, 61), 0.9F});
+        renderer.box({0.0F, -0.06F, 0.0F}, {16.85F, 0.05F, 19.85F}, {srgb(12, 12, 14), 0.9F});
         drawRelicRoomCandles();
         if (showPlayer) drawPlayer(frame);
 
