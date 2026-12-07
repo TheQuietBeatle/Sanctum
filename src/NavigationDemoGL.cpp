@@ -1232,7 +1232,7 @@ struct ModelRenderer {
     sanctum::Model player;                   // the player character (not a scene model)
     sanctum::Model doom;                     // Victor von Doom, the Library stalker (not in a table)
     sanctum::Model caveWall;                 // Relic Room cave rock wall scan (used on all 4 walls)
-    const sanctum::Model* candleCluster{};   // points to the loaded candle_light model in libraryModels
+    int candleClusterIndex{-1};              // index of candle_light in libraryModels
 
     void init() {
         staticProgram.init(modelVertexShader);
@@ -1245,7 +1245,7 @@ struct ModelRenderer {
             libraryModels.push_back(slot.placed && !slot.path.empty() ? sanctum::loadModel(assetPath(slot.path))
                                                                       : sanctum::Model{});
             if (slot.path == "models/candle_light/scene.gltf") {
-                candleCluster = &libraryModels.back();
+                candleClusterIndex = static_cast<int>(i);
             }
         }
         for (const sanctum::ModelSlot& slot : sanctum::relicRoomModels()) {
@@ -1840,7 +1840,7 @@ void drawRelicRoomCandles() {
         const float h = props::standHeight;
         renderer.box(base + glm::vec3(0.0F, 0.03F, 0.0F), {0.15F, 0.03F, 0.15F}, iron);  // foot
         renderer.box(base + glm::vec3(0.0F, h * 0.5F, 0.0F), {0.02F, h * 0.5F, 0.02F}, iron); // shaft
-        renderer.box(base + glm::vec3(0.0F, h - 0.015F, 0.0F), {0.07F, 0.015F, 0.07F}, iron); // drip tray
+        renderer.box(base + glm::vec3(0.0F, h - 0.015F, 0.0F), {0.12F, 0.015F, 0.12F}, iron); // drip tray
     }
     if (gActiveInteraction == static_cast<int>(sanctum::InteractionId::RelicAltar)) {
         const float pulse = interactionEnvelope();
@@ -1853,7 +1853,9 @@ void drawRelicRoomCandles() {
 }
 
 void drawRelicCandleModels(ModelPass pass) {
-    if (!models.candleCluster || !models.candleCluster->loaded) return;
+    if (models.candleClusterIndex < 0) return;
+    const sanctum::Model& candle = models.libraryModels[static_cast<std::size_t>(models.candleClusterIndex)];
+    if (!candle.loaded) return;
     namespace props = sanctum::relic_props;
     const sanctum::RelicRoomLighting& l = gRelicRoomLighting;
     const std::array<glm::vec3, 7> stands{
@@ -1866,8 +1868,8 @@ void drawRelicCandleModels(ModelPass pass) {
             style.additive = true;
         }
         const float yaw = glm::radians(static_cast<float>(i) * 47.0F);
-        models.draw(*models.candleCluster,
-                    standModel(*models.candleCluster, stands[i] + glm::vec3(0.0F, props::standHeight, 0.0F),
+        models.draw(candle,
+                    standModel(candle, stands[i] + glm::vec3(0.0F, props::standHeight, 0.0F),
                                0.28F, yaw),
                     pass, style);
     }
