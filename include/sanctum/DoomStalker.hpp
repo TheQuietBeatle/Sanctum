@@ -88,8 +88,8 @@ struct DoomStalkerConfig {
     float vignettePulseStrength{0.55F}; // peak green added at the edges
 
     // Audio volumes (0..1), 3D voice attenuation distances (metres), and fade-out duration.
-    float voiceVolume{1.0F};
-    float clockVolume{0.5F};
+    float voiceVolume{3.0F};
+    float clockVolume{1.0F};
     float voiceMinDistance{3.0F};
     float voiceMaxDistance{25.0F};
     float audioFadeSeconds{0.3F};

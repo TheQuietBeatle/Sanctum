@@ -202,13 +202,13 @@ bool AudioSystem::init(const std::string& quotesDir, const std::string& clockPat
             }
             entry->durationSeconds = lengthSeconds;
 
-            // Configure 3D positional audio (min distance 3 m, max distance 25 m).
+            // Keep 3D directional panning without distance falloff so voice volume stays stable across the room.
             ma_sound_set_spatialization_enabled(&entry->sound, MA_TRUE);
             ma_sound_set_positioning(&entry->sound, ma_positioning_absolute);
-            ma_sound_set_attenuation_model(&entry->sound, ma_attenuation_model_inverse);
+            ma_sound_set_attenuation_model(&entry->sound, ma_attenuation_model_none);
             ma_sound_set_min_distance(&entry->sound, 3.0F);
             ma_sound_set_max_distance(&entry->sound, 25.0F);
-            ma_sound_set_rolloff(&entry->sound, 1.0F);
+            ma_sound_set_rolloff(&entry->sound, 0.0F);
             ma_sound_set_doppler_factor(&entry->sound, 0.0F);
             ma_sound_set_looping(&entry->sound, MA_FALSE);
 

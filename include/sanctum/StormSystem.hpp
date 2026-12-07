@@ -67,9 +67,9 @@ struct StormConfig {
     // playThunder() is called this long after each strike.
     float thunderMinSeconds{0.5F};
     float thunderMaxSeconds{2.5F};
-    float thunderNearVolume{0.9F}; // 0..1, for the shortest delay,
-    float thunderFarVolume{0.4F};  // and for the longest
-    float rainVolume{0.6F};        // the steady rain heard in the Library (0 = none)
+    float thunderNearVolume{0.2F}; // 0..1, for the shortest delay,
+    float thunderFarVolume{0.05F};  // and for the longest
+    float rainVolume{0.1F};        // the steady rain heard in the Library (0 = none)
 
     unsigned seed{0}; // 0 = random each run
 };
