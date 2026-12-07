@@ -664,12 +664,14 @@ void doomStalkerWorks() {
     sanctum::DoomStalker doom(config);
     int wants = 0;
     int moves = 0;
+    int appears = 0;
     int seen = 0;
     doom.onWantsTeleport = [&] { ++wants; };
     doom.onTeleport = [&](int from, int to) {
         ++moves;
         expect(from != to, "he should never land on the point he left");
     };
+    doom.onAppear = [&](int) { ++appears; };
     doom.onSeen = [&](int) { ++seen; };
 
     // The player in the middle of the hall looking north (-Z). The first update places him.
@@ -679,25 +681,32 @@ void doomStalkerWorks() {
     expect(!doom.present(), "he is nowhere before the first update");
     doom.update(1.0F / 60.0F, player, lookUp);
     expect(doom.present() && doom.spawnIndex() >= 0, "he should be present from the first update");
-    expect(doom.secondsToTeleport() >= 5.0F && doom.secondsToTeleport() <= 10.0F, "he should wait 5-10 s");
+    expect(appears == 1 && moves == 0, "first update should fire onAppear once without firing onTeleport");
+    expect(close(doom.secondsToTeleport(), 16.0F), "he should stay for 16 s by default");
 
-    // Left alone, he asks to move after 5-10 s and moves only when the request is answered.
+    // Quotes longer than 16 s extend the stay until quote end + 0.5 s; shorter quotes do not.
+    doom.extendStayForAudio(12.0F);
+    expect(close(doom.secondsToTeleport(), 16.0F), "a shorter quote should not shorten the 16 s stay");
+    doom.extendStayForAudio(18.0F);
+    expect(close(doom.secondsToTeleport(), 18.5F), "a longer quote should extend stay to duration + 0.5 s");
+
+    // Left alone, he asks to move after the stay expires and moves only when answered.
     int frames = 0;
-    while (wants == 0 && frames < 11 * 60) {
+    while (wants == 0 && frames < 20 * 60) {
         doom.update(1.0F / 60.0F, player, lookUp);
         ++frames;
     }
-    expect(wants == 1 && frames >= 5 * 60 - 1 && frames <= 10 * 60 + 1, "he should ask to teleport after 5-10 s");
+    expect(wants == 1 && frames >= 18 * 60 && frames <= 19 * 60, "he should ask to teleport after the extended stay");
     const int first = doom.spawnIndex();
     for (int i = 0; i < 30; ++i) doom.update(1.0F / 60.0F, player, lookUp);
     expect(wants == 1 && moves == 0 && doom.spawnIndex() == first && doom.present(),
            "he should stay put, and ask only once, until the strike moves him");
-    expect(doom.commitTeleport(player, lookUp) && moves == 1 && doom.spawnIndex() != first,
+    expect(doom.commitTeleport(player, lookUp) && moves == 1 && appears == 2 && doom.spawnIndex() != first,
            "the strike should move him to another point");
     expect(!doom.commitTeleport(player, lookUp) && moves == 1, "a strike he did not ask for should not move him");
     expect(seen == 0, "landing out of view should not fire the scare");
 
-    // Many teleports: always present, never the same point twice, never within 3 m, mostly
+    // Many teleports: always present, never the same point twice, never within 2 m, mostly
     // 5-14 m, in view or not. (Looking west, so some landings are in view.)
     const sanctum::DoomView lookWest{{0.0F, 1.7F, -5.0F}, {-1.0F, 0.0F, 0.0F}};
     int preferred = 0;
@@ -708,7 +717,7 @@ void doomStalkerWorks() {
         doom.commitTeleport(player, lookWest);
         const float d = sanctum::horizontalDistance(player, doom.position());
         expect(doom.present() && doom.spawnIndex() != last, "every teleport should go somewhere new");
-        expect(d >= 3.0F, "he should never land within 3 m of the player");
+        expect(d >= config.teleportDistance, "he should never land within teleportDistance of the player");
         if (d >= 5.0F && d <= 14.0F) ++preferred;
         ++visits[static_cast<std::size_t>(doom.spawnIndex())];
         const float facing = std::atan2(-(player.x - doom.position().x), -(player.z - doom.position().z));
@@ -722,14 +731,14 @@ void doomStalkerWorks() {
 
     // He keeps turning to face a player who walks round him.
     const sanctum::Vec3 moved{player.x + 3.0F, 0.0F, player.z - 6.0F};
-    if (sanctum::horizontalDistance(moved, doom.position()) >= 3.0F) {
+    if (sanctum::horizontalDistance(moved, doom.position()) >= config.teleportDistance) {
         for (int i = 0; i < 120; ++i) doom.update(1.0F / 60.0F, moved, lookUp);
         const float facing = std::atan2(-(moved.x - doom.position().x), -(moved.z - doom.position().z));
         expect(std::abs(std::remainder(doom.yawRadians() - facing, 6.2831853F)) < 0.05F, "he should turn to face the player");
     }
     doom.commitTeleport(player, lookUp);
 
-    // 1.5 s of staring makes him ask.
+    // Staring straight at him does NOT make him teleport early (so his voice line isn't cut off).
     doom.requestTeleport();
     doom.commitTeleport(player, lookUp);
     const sanctum::Vec3 eye{0.0F, 1.7F, -5.0F};
@@ -738,20 +747,18 @@ void doomStalkerWorks() {
                                 (chest.z - eye.z) * (chest.z - eye.z));
     const sanctum::DoomView stare{eye, {(chest.x - eye.x) / len, (chest.y - eye.y) / len, (chest.z - eye.z) / len}};
     wants = 0;
-    for (int i = 0; i < 80; ++i) doom.update(1.0F / 60.0F, player, stare);
-    expect(wants == 0, "1.3 s of staring is not enough");
-    for (int i = 0; i < 20; ++i) doom.update(1.0F / 60.0F, player, stare);
-    expect(wants == 1, "1.5 s of staring should make him teleport");
-    doom.commitTeleport(player, lookUp);
+    for (int i = 0; i < 150; ++i) doom.update(1.0F / 60.0F, player, stare);
+    expect(wants == 0, "staring at Doom should not trigger an early teleport");
 
-    // Coming within 3 m makes him ask at once, and he lands at least 3 m away.
-    const sanctum::Vec3 near{doom.position().x + 2.0F, 0.0F, doom.position().z};
+    // Coming within 2 m makes him ask at once, and he lands at least 2 m away.
+    const sanctum::Vec3 near{doom.position().x + 1.5F, 0.0F, doom.position().z};
     wants = 0;
     doom.update(1.0F / 60.0F, near, lookUp);
-    expect(wants == 1, "coming within 3 m should make him teleport");
+    expect(wants == 1, "coming within 2 m should make him teleport");
     doom.commitTeleport(near, lookUp);
-    expect(sanctum::horizontalDistance(near, doom.position()) >= 3.0F, "he should never land within 3 m of the player");
-    expect(config.interactDistance > config.teleportDistance, "E must reach him from outside the 3 m circle");
+    expect(sanctum::horizontalDistance(near, doom.position()) >= config.teleportDistance,
+           "he should never land within 2 m of the player");
+    expect(config.interactDistance > config.teleportDistance, "E must reach him from outside the 2 m circle");
 
     // F8 off and on.
     const int before = doom.spawnIndex();

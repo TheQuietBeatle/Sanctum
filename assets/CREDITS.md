@@ -72,3 +72,11 @@ The photos in the Relic Room's four frames are supplied by the project author
 (`doomstadt.jpg`, `images (1).jpg`, `images.jpg`, `kamar tag.jpg`; all under 2048 px,
 unchanged). Their
 original sources are not recorded here: add them before publishing the project.
+
+## Audio (`assets/audio`)
+
+| Audio | Used for | Source | License |
+| --- | --- | --- | --- |
+| `assets/audio/doomsquotes/*.mp3` | Library (Victor von Doom 3D voice lines) | source: added by team, check licence | Check licence before publishing |
+| `assets/audio/ticking clock.mp3` | Library (2D ticking clock during Doom appearances) | source: added by team, check licence | Check licence before publishing |
+| `assets/audio/jci-21-rain-and-thunder-sfx-12820.mp3` | Library (storm rain loop and thunder claps) | source: added by team, check licence | Check licence before publishing |

@@ -74,10 +74,7 @@ int DoomStalker::choosePoint(Vec3 player) {
 
 void DoomStalker::placeSomewhere(Vec3 player) {
     const int point = choosePoint(player);
-    std::uniform_real_distribution<float> wait(config_.teleportMinSeconds,
-                                               std::max(config_.teleportMinSeconds, config_.teleportMaxSeconds));
-    timer_ = wait(rng_);
-    stare_ = 0.0F;
+    timer_ = config_.stayDuration;
     pending_ = false;
     if (point < 0) return;
     spawn_ = point;
@@ -89,7 +86,6 @@ void DoomStalker::placeSomewhere(Vec3 player) {
 bool DoomStalker::requestTeleport() {
     if (!present() || pending_) return false;
     pending_ = true;
-    stare_ = 0.0F;
     if (onWantsTeleport) onWantsTeleport();
     return true;
 }
@@ -100,9 +96,16 @@ bool DoomStalker::commitTeleport(Vec3 player, const DoomView& view) {
     placeSomewhere(player);
     if (spawn_ == from) return false;
     if (onTeleport) onTeleport(from, spawn_);
+    if (onAppear) onAppear(spawn_);
     const Vec3 chest{position_.x, position_.y + config_.chestHeight, position_.z};
     if (viewDot(view, chest) >= config_.seenViewDot && onSeen) onSeen(spawn_);
     return true;
+}
+
+void DoomStalker::extendStayForAudio(float audioDurationSeconds) {
+    if (audioDurationSeconds > config_.stayDuration) {
+        timer_ = std::max(timer_, audioDurationSeconds + config_.quoteEndPadding);
+    }
 }
 
 void DoomStalker::setEnabled(bool enabled) {
@@ -111,12 +114,13 @@ void DoomStalker::setEnabled(bool enabled) {
     spawn_ = -1; // the next update() places him again, somewhere new
 }
 
-void DoomStalker::update(float deltaSeconds, Vec3 player, const DoomView& view) {
+void DoomStalker::update(float deltaSeconds, Vec3 player, const DoomView& /*view*/) {
     if (!std::isfinite(deltaSeconds) || deltaSeconds <= 0.0F) return;
     if (!enabled_) return;
     const float dt = std::min(deltaSeconds, 0.1F);
     if (spawn_ < 0) {
         placeSomewhere(player);
+        if (spawn_ >= 0 && onAppear) onAppear(spawn_);
         return;
     }
 
@@ -125,11 +129,8 @@ void DoomStalker::update(float deltaSeconds, Vec3 player, const DoomView& view) 
     yaw_ += diff * (1.0F - std::exp(-config_.turnRate * dt));
 
     if (pending_) return;
-    const Vec3 chest{position_.x, position_.y + config_.chestHeight, position_.z};
-    stare_ = viewDot(view, chest) >= config_.stareViewDot ? stare_ + dt : 0.0F;
     timer_ -= dt;
-    if (timer_ <= 0.0F || stare_ >= config_.stareSeconds ||
-        horizontal(player, position_) < config_.teleportDistance) {
+    if (timer_ <= 0.0F || horizontal(player, position_) < config_.teleportDistance) {
         requestTeleport();
     }
 }

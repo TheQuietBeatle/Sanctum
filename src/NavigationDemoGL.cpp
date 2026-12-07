@@ -18,11 +18,13 @@
 #include "sanctum/SceneModels.hpp"
 #include "sanctum/StormSystem.hpp"
 #include "sanctum/ViewOverlay.hpp"
+#include "AudioSystem.hpp"
 #include "Animator.hpp"
 #include "LibraryLighting.hpp"
 #include "Model.hpp"
 #include "RelicRoomLighting.hpp"
 #include "RoomBuilder.hpp"
+#include "StormAudio.hpp"
 #include "Texture.hpp"
 
 #include "stb_easy_font.h"
@@ -1460,9 +1462,16 @@ void applyLibraryLighting(FrameData& frame, bool orthographic) {
 // The storm over the Library: all its values are in gStorm.config() (StormConfig).
 sanctum::StormSystem gStorm;
 
-// Hook for the sound teammate: thunder, called StormConfig::thunderMin..MaxSeconds after each
-// flash. Play it at once; delaySeconds says how long that was (longer = a farther strike).
-void playThunder(float delaySeconds) { static_cast<void>(delaySeconds); }
+sanctum::StormAudio gStormAudio;
+
+// Thunder, called StormConfig::thunderMin..MaxSeconds after each flash. It plays at once;
+// delaySeconds says how long that was: a longer wait is a farther, quieter strike.
+void playThunder(float delaySeconds) {
+    const sanctum::StormConfig& c = gStorm.config();
+    const float span = std::max(c.thunderMaxSeconds - c.thunderMinSeconds, 1e-3F);
+    const float far = std::clamp((delaySeconds - c.thunderMinSeconds) / span, 0.0F, 1.0F);
+    gStormAudio.thunder(c.thunderNearVolume + (c.thunderFarVolume - c.thunderNearVolume) * far);
+}
 
 glm::vec3 stormColor(const std::array<float, 3>& c) { return {c[0], c[1], c[2]}; }
 
@@ -2115,7 +2124,7 @@ sanctum::DoomStalker gDoom;
 float gDoomVignettePulse = 0.0F;
 
 // Hook for the sound teammate: the scare sting when Doom lands in view.
-void playSting() {}
+void playSting();
 
 // His fixed pose: the right arm raised (upper arm swung forward, forearm bent up) so the halo
 // is held up in front of him, and the palm point the halo hangs off. GPU skinning is used only
@@ -2249,6 +2258,16 @@ void printDoomSpawns() {
     }
 }
 
+// Doom's 3D voice lines and 2D ticking clock (AudioSystem.hpp, miniaudio).
+sanctum::AudioSystem gAudioSystem;
+
+void playSting() { gAudioSystem.playSting(gDoom.config().clockVolume); }
+
+Vec3 doomVoicePosition() {
+    const Vec3 at = gDoom.position();
+    return {at.x, at.y + gDoom.config().chestHeight, at.z};
+}
+
 // The lightning strike that carries a teleport (or the F9 debug key).
 void strikeNow() {
     const sanctum::DoomView view = doomView();
@@ -2256,7 +2275,10 @@ void strikeNow() {
 }
 
 void initDoom() {
-    gDoom.onWantsTeleport = [] { strikeNow(); };
+    gDoom.onWantsTeleport = [] {
+        gAudioSystem.stopDoomAudio(gDoom.config().audioFadeSeconds);
+        strikeNow();
+    };
     gDoom.onTeleport = [](int from, int to) {
         const sanctum::DoomSpawn& d = sanctum::libraryDoomSpawns()[static_cast<std::size_t>(to)];
         std::printf("[Doom] teleports from point %d to point %d (%s), %.1f m away\n", from, to, d.name,
@@ -2265,6 +2287,20 @@ void initDoom() {
         // The burst where he was: the halo as it was drawn last frame.
         gDoomFrame.leftHalo = gDoomFrame.halo;
         gDoomBurst = gDoom.config().burstSeconds;
+    };
+    gDoom.onAppear = [](int point) {
+        const sanctum::DoomStalkerConfig& c = gDoom.config();
+        const float quoteSeconds = gAudioSystem.startDoomAppearance(
+            doomVoicePosition(), c.voiceVolume, c.clockVolume, c.voiceMinDistance, c.voiceMaxDistance);
+        gDoom.extendStayForAudio(quoteSeconds);
+        static bool firstAppearanceLogged = false;
+        if (!firstAppearanceLogged) {
+            firstAppearanceLogged = true;
+            const sanctum::DoomSpawn& d = sanctum::libraryDoomSpawns()[static_cast<std::size_t>(point)];
+            std::printf("[Doom] appeared at point %d (%s), %.1f m away\n", point, d.name,
+                        sanctum::horizontalDistance(navigation.playerPosition(), d.position));
+            std::fflush(stdout);
+        }
     };
     gDoom.onSeen = [](int point) {
         std::printf("[Scare] Doom seen at point %d\n", point);
@@ -2287,18 +2323,25 @@ void updateDoom(float deltaSeconds) {
         gStorm.stop(); // leaving or entering the Library: no half-finished strike or teleport
         gDoom.cancelTeleport();
         gDoomBurst = 0.0F;
+        gAudioSystem.stopDoomAudio(0.0F);
+        if (navigation.scene() == SceneId::Library && gDoom.enabled()) {
+            gDoom.setEnabled(true);
+        }
         lastScene = navigation.scene();
     }
     gDoomVignettePulse = std::max(gDoomVignettePulse - deltaSeconds, 0.0F);
     gDoomBurst = std::max(gDoomBurst - deltaSeconds, 0.0F);
+    const sanctum::DoomView view = doomView();
     if (inLibrary) {
-        const sanctum::DoomView view = doomView();
         gStorm.setViewer(view.eye, view.forward);
         gStorm.update(deltaSeconds);
         gDoom.update(deltaSeconds, navigation.playerPosition(), view);
     }
+    gStormAudio.update(gStorm.config().rainVolume, inLibrary);
     const sanctum::DoomStalkerConfig& c = gDoom.config();
     const bool present = inLibrary && gDoom.present();
+    gAudioSystem.update(deltaSeconds, view.eye, view.forward, doomVoicePosition(), present,
+                        c.voiceVolume, c.clockVolume);
     const Vec3 at = gDoom.position();
 
     // Collision and E move with him.
@@ -3051,6 +3094,7 @@ void onKey(GLFWwindow* window, int key, int /*scancode*/, int action, int /*mods
         break;
     case GLFW_KEY_F8: // debug: stalker on / off
         gDoom.setEnabled(!gDoom.enabled());
+        if (!gDoom.enabled()) gAudioSystem.stopDoomAudio(0.0F);
         std::printf("[Doom] stalker %s\n", gDoom.enabled() ? "on" : "off");
         std::fflush(stdout);
         break;
@@ -3247,6 +3291,8 @@ int main(int argc, char* argv[]) {
     initDoom();                         // Doom's raised-arm pose, events, spawn list
     pictures.init();                    // location pictures (or "location N" placeholders)
     hud.init();
+    gStormAudio.init(assetPath("audio/jci-21-rain-and-thunder-sfx-12820.mp3"));
+    gAudioSystem.init(assetPath("audio/doomsquotes"), assetPath("audio/ticking clock.mp3"));
     std::fflush(stdout);
     gRendererReady = true;
 
@@ -3266,6 +3312,8 @@ int main(int argc, char* argv[]) {
         glfwSwapBuffers(window);
     }
 
+    gAudioSystem.shutdown();
+    gStormAudio.shutdown();
     glfwTerminate();
     return 0;
 }

@@ -61,7 +61,13 @@ if(SANCTUM_BUILD_DEMO)
     FetchContent_Declare(assimp
         URL https://github.com/assimp/assimp/archive/refs/tags/v5.4.3.zip)
 
-    FetchContent_MakeAvailable(glfw glm assimp)
+    # miniaudio (pinned, one header) decodes and plays the sound files. Only the header is used:
+    # SOURCE_SUBDIR names a folder that does not exist, so its own CMake project is not built.
+    FetchContent_Declare(miniaudio
+        URL https://github.com/mackron/miniaudio/archive/refs/tags/0.11.22.zip
+        SOURCE_SUBDIR header-only)
+
+    FetchContent_MakeAvailable(glfw glm assimp miniaudio)
 
     add_library(glad STATIC third_party/glad/src/gl.c)
     target_include_directories(glad PUBLIC third_party/glad/include)
@@ -72,8 +78,10 @@ if(SANCTUM_BUILD_DEMO)
         src/Model.cpp
         src/Animator.cpp
         src/RoomBuilder.cpp
+        src/AudioSystem.cpp
+        src/StormAudio.cpp
     )
-    target_include_directories(sanctum_navigation_demo PRIVATE src third_party/stb)
+    target_include_directories(sanctum_navigation_demo PRIVATE src third_party/stb ${miniaudio_SOURCE_DIR})
     target_link_libraries(sanctum_navigation_demo PRIVATE sanctum_navigation glad glfw glm::glm assimp::assimp)
     # The location pictures are also looked up in the source tree, so a photo dropped into
     # assets/textures/locations shows on the next run without a rebuild.

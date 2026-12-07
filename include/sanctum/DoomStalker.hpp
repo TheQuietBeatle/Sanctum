@@ -33,10 +33,9 @@ constexpr std::size_t libraryDoomSpawnCount = 8;
 // LibraryLighting); times in seconds, distances in metres.
 struct DoomStalkerConfig {
     // He is always at one of the spawn points and jumps to another one:
-    float teleportMinSeconds{5.0F}; // after this long (random in the range),
-    float teleportMaxSeconds{10.0F};
-    float stareSeconds{1.5F};       // or when looked straight at for this long,
-    float teleportDistance{3.0F};   // or when the player comes this close (or presses E on him).
+    float stayDuration{16.0F};      // base stay at each spawn point before jumping,
+    float quoteEndPadding{0.5F};    // extra wait after a voice line longer than stayDuration,
+    float teleportDistance{2.0F};   // or when the player comes this close (or presses E on him).
 
     // Where he goes: preferably this far from the player (horizontally), in view or not;
     // never closer than teleportDistance.
@@ -44,10 +43,9 @@ struct DoomStalkerConfig {
     float spawnMaxDistance{14.0F};
     float preferredWeight{8.0F};    // how much likelier such a point is than any other
 
-    // View tests use dot(viewForward, normalize(his chest - viewer eye)).
+    // View test uses dot(viewForward, normalize(his chest - viewer eye)).
     float seenViewDot{0.7F};        // at or above on landing: he is on screen (scare event)
-    float stareViewDot{0.97F};      // at or above: the player looks straight at him (about 14 degrees)
-    float chestHeight{1.4F};        // the point the view tests aim at, above his feet
+    float chestHeight{1.4F};        // the point the view test aims at, above his feet
 
     float turnRate{4.0F};           // yaw smoothing towards the player, 1/s (exponential)
     float height{2.0F};             // model height
@@ -89,6 +87,13 @@ struct DoomStalkerConfig {
     float vignetteSeconds{0.6F};
     float vignettePulseStrength{0.55F}; // peak green added at the edges
 
+    // Audio volumes (0..1), 3D voice attenuation distances (metres), and fade-out duration.
+    float voiceVolume{1.0F};
+    float clockVolume{0.5F};
+    float voiceMinDistance{3.0F};
+    float voiceMaxDistance{25.0F};
+    float audioFadeSeconds{0.3F};
+
     unsigned seed{0}; // 0 = random each run
 };
 
@@ -118,6 +123,8 @@ public:
     bool requestTeleport();
     // Moves him, if he asked to. Returns true when he moved.
     bool commitTeleport(Vec3 player, const DoomView& view);
+    // Extends the current stay if a voice line runs longer than stayDuration.
+    void extendStayForAudio(float audioDurationSeconds);
     // Forgets a request that will not be answered (scene switch).
     void cancelTeleport() { pending_ = false; }
     void setEnabled(bool enabled);
@@ -129,15 +136,16 @@ public:
     [[nodiscard]] Vec3 position() const { return position_; }
     [[nodiscard]] float yawRadians() const { return yaw_; }
     [[nodiscard]] float secondsToTeleport() const { return timer_; }
-    [[nodiscard]] float stareSeconds() const { return stare_; }
 
     [[nodiscard]] DoomStalkerConfig& config() { return config_; }
     [[nodiscard]] const DoomStalkerConfig& config() const { return config_; }
 
-    // He wants to move (timer, stare, approach, requestTeleport()).
+    // He wants to move (timer, approach, requestTeleport()).
     std::function<void()> onWantsTeleport;
     // He moved from one spawn point to another.
     std::function<void(int from, int to)> onTeleport;
+    // He appeared at a spawn point (both initial placement and after each teleport).
+    std::function<void(int spawn)> onAppear;
     // He landed somewhere the player can see (spawn index).
     std::function<void(int)> onSeen;
 
@@ -150,7 +158,6 @@ private:
     bool enabled_{true};
     bool pending_{false};
     float timer_{0.0F};   // seconds until he moves on his own
-    float stare_{0.0F};   // continuous time the player has looked straight at him
     int spawn_{-1};
     int lastSpawn_{-1};
     Vec3 position_{};

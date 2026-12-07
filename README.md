@@ -30,16 +30,20 @@ placed by their measured bounding boxes:
   **Victor von Doom stalks the Library** (`DoomStalker`, `include/sanctum/DoomStalker.hpp`):
   he is always at one of 8 hand-picked spawn points (`libraryDoomSpawns()`, printed at startup),
   turned to the player and holding up a green halo in his right hand (an emissive sphere, a
-  pulsing, rotating additive glow and a flickering green point light). He teleports to another
-  point every 5-10 s, or at once when stared at for 1.5 s, approached within 3 m or targeted
-  with E (reach 6 m). Each teleport rides a lightning strike: he moves during its first flash,
-  with a 0.3 s green light burst and halo flare both where he left and where he landed. Points
-  5-14 m from the player are 8 times likelier than the rest, in view or not; never the same
-  point twice running and never within 3 m. Landing on screen logs `[Scare] Doom seen at point
-  N`, calls `playSting()` (an empty hook for sound) and pulses the screen vignette's edges green
-  for 0.6 s. The vignette (darkened edges, strength 0.35) is always on, in both scenes. His
-  blocked circle (r 0.87) and E target move with him. F7 makes him teleport now, F8 turns him on
-  and off. Every timing, distance and colour is in `DoomStalkerConfig`.
+  pulsing, rotating additive glow and a flickering green point light). He stays at each point
+  for 16 s (extended to quote duration + 0.5 s if longer) or teleports early when approached
+  within 2 m or targeted with E (reach 6 m). On each appearance he speaks a 3D positional
+  voice line from `assets/audio/doomsquotes` (shuffled without repeats before cycling) over a
+  2D looped ticking clock (`assets/audio/ticking clock.mp3`) via `AudioSystem` (`src/AudioSystem.cpp`,
+  miniaudio); early teleports fade his audio out over 0.3 s. Each teleport rides a lightning
+  strike: he moves during its first flash, with a 0.3 s green light burst and halo flare both
+  where he left and where he landed. Points 5-14 m from the player are 8 times likelier than
+  the rest, in view or not; never the same point twice running and never within 2 m. Landing
+  on screen logs `[Scare] Doom seen at point N`, calls `playSting()` (routed through
+  `AudioSystem`) and pulses the screen vignette's edges green for 0.6 s. The vignette (darkened
+  edges, strength 0.35) is always on, in both scenes. His blocked circle (r 0.87) and E target
+  move with him. F7 makes him teleport now, F8 turns him on and off (stopping his audio). Every
+  timing, distance, volume and colour is in `DoomStalkerConfig`.
   **A green lightning storm** (`StormSystem`, `include/sanctum/StormSystem.hpp`) breaks over the
   Library: strikes of its own every 6-15 s, besides the ones carrying Doom's teleports. A strike
   is 2-3 flashes in about 0.4 s (on 60 ms, off 80 ms, on 120 ms, fade). While lit, a green
@@ -47,9 +51,10 @@ placed by their measured bounding boxes:
   to about 0.06, the outside windows and the medieval window glow green-white, the screen edges
   tint faintly and a new jagged bolt (midpoint displacement, 6 levels, 2-3 branches) shows
   behind a window the player is looking towards. Faint rain falls past the windows. The bolt and
-  rain are drawn in the perspective views only. `playThunder(delaySeconds)` (an empty hook for
-  sound) is called 0.5-2.5 s after each strike: play it at once, the argument is how long it
-  took. F9 forces a strike. Every value is in `StormConfig`.
+  rain are drawn in the perspective views only. `playThunder(delaySeconds)` is called
+  0.5-2.5 s after each strike and plays one of four thunder claps, quieter the longer the wait,
+  over a steady rain loop (`StormAudio`, `src/StormAudio.cpp`, miniaudio). Both are cut from
+  `assets/audio/jci-21-rain-and-thunder-sfx-12820.mp3` and are heard only in the Library. F9 forces a strike. Every value is in `StormConfig`.
   Lighting is dark and horror-like, and every value lives in one `LibraryLighting` struct
   (`src/LibraryLighting.hpp`, mutable at run time as `gLibraryLighting` for horror mode):
   near-black ambient and exponential fog, four flickering candles (reading table, candelabra
@@ -129,8 +134,8 @@ stride). Each limb's rotation axis is worked out from its rest orientation. He i
 the scene models (`playerModelPath` in `SceneModels.hpp`).
 The Library candle props and the Relic Room furniture are still simple boxes and spheres.
 
-Dependencies: GLFW 3.4, GLM 1.0.1 and Assimp 5.4.3 (OBJ, FBX and glTF importers only)
-are downloaded by CMake on the first configure (needs internet once). glad and stb are
+Dependencies: GLFW 3.4, GLM 1.0.1, Assimp 5.4.3 (OBJ, FBX and glTF importers only) and
+miniaudio 0.11.22 are downloaded by CMake on the first configure (needs internet once). glad and stb are
 vendored in `third_party/`.
 Configure with `-DSANCTUM_BUILD_DEMO=OFF` to build only the library and tests.
 
