@@ -9,7 +9,7 @@ namespace sanctum {
 enum class InteractionId : int {
     LibraryBooks,
     LibraryTorch,
-    LibraryWindow,
+    LibraryCandle,
     LibraryTable,
     RelicAltar,
     RelicCircle,
@@ -62,8 +62,8 @@ struct InteractionConfig {
          {{0.0F, 0.10F, 1.0F}, {0.0F, 0.20F, 0.0F}, 44.0F, 1.10F, 0.82F, 1.10F, 0.72F}},
         {3.0F, 45.0F, 3.2F, 0.0F, -12.0F, 0.95F, 0.8F,
          {{1.0F, 0.0F, 0.0F}, {0.0F, -0.20F, 0.0F}, 48.0F, 0.55F, 0.86F, 1.10F, 0.72F}},
-        {3.5F, 45.0F, 3.1F, 0.0F, 4.0F, 0.12F, 1.1F,
-         {{-1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F}, 58.0F, 1.75F, 4.20F, 1.08F, 0.72F}},
+        {2.0F, 30.0F, 3.2F, 0.22F, 360.0F, 0.20F, 1.2F,
+         {{0.45F, 0.25F, 0.86F}, {0.0F, 0.14F, 0.0F}, 44.0F, 0.55F, 0.55F, 1.15F, 0.72F}},
         {3.5F, 45.0F, 3.6F, 0.38F, 20.0F, 0.0F, 0.6F,
          {{0.0F, 0.40F, 0.92F}, {0.0F, 0.18F, 0.0F}, 50.0F, 2.25F, 1.30F, 1.12F, 0.72F}},
         {2.0F, 30.0F, 3.5F, 0.0F, 0.0F, 0.0F, 0.9F,
@@ -77,7 +77,9 @@ struct InteractionConfig {
     }};
     std::array<float, 3> magicGreen{0.2F, 1.0F, 0.35F};
     std::array<float, 3> candleWarm{1.0F, 0.55F, 0.2F};
+    std::array<float, 3> candleGlow{1.0F, 0.65F, 0.25F};
     std::array<float, 3> candleMoonBlue{0.45F, 0.55F, 0.9F};
+    float candleLightBoost{2.0F};
     float portalZoomAmount{0.38F};
     float portalEmissiveBoost{1.5F};
     float portalUvTranslation{0.08F};

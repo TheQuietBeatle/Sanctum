@@ -87,7 +87,6 @@ CameraFrame gInteractionStartCamera{};
 CameraFrame gInteractionPresetCamera{};
 CameraFrame gInteractionReturnCamera{};
 float gHorrorTime = 0.0F;
-float gHorrorSavedStormCountdown = 0.0F;
 sanctum::LibraryLighting gOriginalLibraryLighting;
 sanctum::RelicRoomLighting gOriginalRelicRoomLighting;
 sanctum::DoomStalkerConfig gOriginalDoomConfig;
@@ -1227,6 +1226,7 @@ struct ModelRenderer {
     sanctum::ModelMaterial rock;             // rocktop: the Relic Room's cave ceiling
     sanctum::Model player;                   // the player character (not a scene model)
     sanctum::Model doom;                     // Victor von Doom, the Library stalker (not in a table)
+    sanctum::Model caveWall;                 // Relic Room cave rock wall scan (used on all 4 walls)
 
     void init() {
         staticProgram.init(modelVertexShader);
@@ -1247,6 +1247,8 @@ struct ModelRenderer {
         player = sanctum::loadModel(assetPath(sanctum::playerModelPath), 2048, true);
         // Doom is skinned on the GPU too, only so that his right arm can be raised (a fixed pose).
         doom = sanctum::loadModel(assetPath(sanctum::doomModelPath), 2048, true);
+        // Cave rock wall scan used around all four sides of the Relic Room.
+        caveWall = sanctum::loadModel(assetPath(sanctum::relicCaveWallModelPath));
 
         // Stone for walls, niches, arches and window frames.
         stone.baseColorMap = sanctum::loadTexture(assetPath("textures/walls/rock_wall_05_diff_2k.jpg").c_str(), true);
@@ -1545,9 +1547,7 @@ void drawLibrary(const sanctum::RoomCutaway& cut) {
     namespace props = sanctum::library_props;
     const sanctum::LibraryLighting& l = gLibraryLighting;
 
-    // The reading table and the book set are models (libraryModels()); the candle stands on
-    // the tabletop beside the books (flame about 0.3 m up, its light 0.35 m up).
-    drawCandle(props::tableCandleBase(), 0.25F, l.candles[0]);
+    // The reading table, book set and table candle are models (libraryModels()).
 
     // Iron candelabra (three candles) beside the west apse column.
     const Material iron{srgb(40, 36, 34), 0.35F};
@@ -1621,45 +1621,11 @@ struct RelicRoomShell {
     sanctum::RoomMesh sky;   // night-sky quads behind the windows
     sanctum::RoomMesh rock;  // the cave ceiling and its stalactites (rocktop material)
 
-    // Built once at startup from the room layout.
+    // Built once at startup from the room layout (lectern block, picture arches, cave ceiling;
+    // the four surrounding walls are drawn from models.caveWall).
     void build() {
-        using sanctum::Opening;
         using sanctum::ShellPart;
-        using sanctum::WallSpec;
-        const sanctum::SceneLayout& room = NavigationController::layoutFor(SceneId::RelicRoom);
-        const float H = room.height;
-        constexpr float T = 0.6F; // wall thickness, outside the room extents
         sanctum::RoomBuilder b;
-
-        // Long walls (x = +-12) run past the corners. Openings are positioned along z.
-        const float longStart = room.minZ - T;
-        std::vector<Opening> longOpenings;
-        for (float z : {-13.0F, 0.0F, 13.0F}) { // burial niches: 1.6 x 2.2 x 0.45, sill 0.6
-            longOpenings.push_back({z - longStart, 1.6F, 0.6F, 2.2F, 0.45F, false});
-        }
-        for (float z : {-10.5F, -3.5F, 3.5F, 10.5F}) { // clerestory windows: 1.4 x 2.4, sill 5.8
-            longOpenings.push_back({z - longStart, 1.4F, 5.8F, 2.4F, T, true});
-        }
-        const WallSpec west{{room.minX, 0.0F, longStart}, {0, 0, 1}, {1, 0, 0}, room.maxZ - room.minZ + 2 * T, H, T};
-        const WallSpec east{{room.maxX, 0.0F, longStart}, {0, 0, 1}, {-1, 0, 0}, room.maxZ - room.minZ + 2 * T, H, T};
-        b.addWallWithNiches(west, longOpenings);
-        for (const Opening& o : longOpenings) {
-            if (o.through) b.addWindow(west, o);
-        }
-        b.setPart(ShellPart::RightWall);
-        b.addWallWithNiches(east, longOpenings);
-        for (const Opening& o : longOpenings) {
-            if (o.through) b.addWindow(east, o);
-        }
-
-        // North wall: plain stone.
-        b.setPart(ShellPart::Always);
-        b.addWallWithNiches({{room.minX, 0.0F, room.minZ}, {1, 0, 0}, {0, 0, 1}, room.maxX - room.minX, H, T}, {});
-
-        // South wall with the entrance recess (2.4 m wide, 3.6 m tall, 1.2 m deep) behind spawn.
-        b.setPart(ShellPart::FrontWall);
-        b.addWallWithNiches({{room.minX, 0.0F, room.maxZ}, {1, 0, 0}, {0, 0, -1}, room.maxX - room.minX, H, T},
-                            {{-room.minX, 2.4F, 0.0F, 3.6F, 1.2F, false}});
 
         // Cave ceiling (CaveCeiling.hpp): a rough rock vault over the whole room, meeting the
         // walls at 8.4 m (above the clerestory windows' tops at 8.2 m), coming down around the
@@ -1759,21 +1725,20 @@ void applyRelicRoomLighting(FrameData& frame, bool orthographic) {
     frame.fogDensity = orthographic ? 0.0F : l.fogDensity;
 }
 
-// Candle props: one in the west niche, three on iron stands (altar, Location 4 frame,
-// spellbook).
+// Four stands hold the candles (beside the west cave wall, altar, Location 4 frame, spellbook).
 void drawRelicRoomCandles() {
     namespace props = sanctum::relic_props;
     const sanctum::RelicRoomLighting& l = gRelicRoomLighting;
     const Material iron{srgb(40, 36, 34), 0.35F};
-    drawCandle(props::nicheCandleBase(), props::candleHeight, l.candles[0]);
-    const std::array<glm::vec3, 3> stands{props::altarStandBase(), props::pictureStandBase(), props::spellbookStandBase()};
+    const std::array<glm::vec3, 4> stands{props::nicheCandleBase(), props::altarStandBase(),
+                                          props::pictureStandBase(), props::spellbookStandBase()};
     for (std::size_t i = 0; i < stands.size(); ++i) {
         const glm::vec3 base = stands[i];
         const float h = props::standHeight;
         renderer.box(base + glm::vec3(0.0F, 0.03F, 0.0F), {0.15F, 0.03F, 0.15F}, iron);  // foot
         renderer.box(base + glm::vec3(0.0F, h * 0.5F, 0.0F), {0.02F, h * 0.5F, 0.02F}, iron); // shaft
         renderer.box(base + glm::vec3(0.0F, h - 0.015F, 0.0F), {0.07F, 0.015F, 0.07F}, iron); // drip tray
-        drawCandle(base + glm::vec3(0.0F, h, 0.0F), props::candleHeight, l.candles[i + 1]);
+        drawCandle(base + glm::vec3(0.0F, h, 0.0F), props::candleHeight, l.candles[i]);
     }
     if (gActiveInteraction == static_cast<int>(sanctum::InteractionId::RelicAltar)) {
         const float pulse = interactionEnvelope();
@@ -1785,15 +1750,36 @@ void drawRelicRoomCandles() {
     }
 }
 
-// How a Library model's glass takes the lightning (the hall's windows, the medieval window).
+// Draws the cave_entrance_wall_scan model around all four sides of the Relic Room,
+// trimmed cleanly to the room box and ceiling height, respecting orthographic cutaways.
+void drawRelicCaveWalls(const sanctum::RoomCutaway& cut, ModelPass pass) {
+    if (!models.caveWall.loaded) return;
+    struct WallPlacement {
+        glm::vec3 pos;
+        float yawDegrees;
+        bool hidden;
+    };
+    const std::array<WallPlacement, 4> walls{{
+        {{0.0F, 0.0F, -16.3F}, 6.4F, false},
+        {{0.0F, 0.0F, 16.3F}, 186.4F, cut.hideFrontWall},
+        {{-13.3F, 0.0F, 0.0F}, 96.4F, false},
+        {{13.3F, 0.0F, 0.0F}, -83.6F, cut.hideRightWall},
+    }};
+    ModelStyle style;
+    style.keepBox = {0.0F, 0.0F, 13.8F, 16.8F};
+    style.clip = {0.0F, 1.0F, 0.0F, 9.0F};
+    for (const WallPlacement& w : walls) {
+        if (w.hidden) continue;
+        models.draw(models.caveWall, standModel(models.caveWall, w.pos, 10.5F, glm::radians(w.yawDegrees)),
+                    pass, style);
+    }
+}
+
+// How a Library model's glass takes the lightning (the hall's windows).
 void styleStormGlass(ModelStyle& style, const sanctum::ModelSlot& slot) {
     const sanctum::StormConfig& c = gStorm.config();
     if (slot.roomShell) {
         style.windowKind = 1;
-    } else if (slot.path == "models/stylized_medieval_window/scene.gltf") {
-        const sanctum::MoonLight& m = gLibraryLighting.moon;
-        style.windowKind = 2;
-        style.windowRect = {m.windowCenter, m.windowHalfSize};
     } else {
         return;
     }
@@ -1856,7 +1842,7 @@ glm::mat4 placeSlot(const sanctum::Model& m, const sanctum::ModelSlot& slot) {
         const bool library = id <= sanctum::InteractionId::LibraryTable;
         if ((library && slot.path == "models/magic_book_set/scene.gltf" && id == sanctum::InteractionId::LibraryBooks) ||
             (library && slot.path == "models/torch/scene.gltf" && id == sanctum::InteractionId::LibraryTorch) ||
-            (library && slot.path == "models/stylized_medieval_window/scene.gltf" && id == sanctum::InteractionId::LibraryWindow) ||
+            (library && slot.path == "models/candle_light/scene.gltf" && id == sanctum::InteractionId::LibraryCandle) ||
             (library && slot.path == "models/wooden_table/scene.gltf" && id == sanctum::InteractionId::LibraryTable) ||
             (!library && slot.path == "models/stone_column/scene_altar.gltf" && id == sanctum::InteractionId::RelicAltar) ||
             (!library && slot.path == "models/magic_ring_-_green/scene.gltf" && id == sanctum::InteractionId::RelicCircle) ||
@@ -1881,9 +1867,6 @@ glm::mat4 placeSlot(const sanctum::Model& m, const sanctum::ModelSlot& slot) {
                 const float u = interactionProgress();
                 const float snuff = std::max(0.0F, 1.0F - std::fabs(u - 0.55F) / 0.55F);
                 scale = -gInteractionConfig.torchScaleReduction * snuff;
-            }
-            if (id == sanctum::InteractionId::LibraryWindow) {
-                offset.x = gInteractionConfig.windowShakeMeters * std::sin(gTime * gInteractionConfig.windowShakeRadiansPerSecond) * pulse;
             }
             if (id == sanctum::InteractionId::RelicSpellbook) {
                 offset = relicSpellbookFlightOffset();
@@ -2002,9 +1985,10 @@ void drawRoomModels(bool library, const sanctum::SceneLayout& layout, const sanc
                 const float flame = std::clamp(torchInteractionLight(), 0.0F, 1.5F);
                 style.tint = glm::vec3(flame);
                 style.emissive = gInteractionConfig.objects[1].emissiveAmount * flame;
-            } else if (gActiveInteraction == static_cast<int>(sanctum::InteractionId::LibraryWindow) &&
-                       slots[i].path == "models/stylized_medieval_window/scene.gltf") {
-                style.tint = glm::mix(glm::vec3(1.0F), sanctum::displayToLinear({0.6F, 1.0F, 0.72F}), interactionEnvelope());
+            } else if (gActiveInteraction == static_cast<int>(sanctum::InteractionId::LibraryCandle) &&
+                       slots[i].path == "models/candle_light/scene.gltf") {
+                const auto& cg = gInteractionConfig.candleGlow;
+                style.tint = glm::mix(glm::vec3(1.0F), sanctum::displayToLinear({cg[0], cg[1], cg[2]}), interactionEnvelope());
                 style.emissive = gInteractionConfig.objects[2].emissiveAmount * interactionEnvelope();
             } else if (gActiveInteraction == static_cast<int>(sanctum::InteractionId::LibraryTable) &&
                        slots[i].path == "models/wooden_table/scene.gltf") {
@@ -2401,7 +2385,7 @@ glm::vec3 interactionPoint(sanctum::InteractionId id) {
     switch (id) {
     case sanctum::InteractionId::LibraryBooks: return toGlm(sanctum::libraryBookSetCenter()) + glm::vec3(0.0F, 0.12F, 0.0F);
     case sanctum::InteractionId::LibraryTorch: return toGlm(sanctum::libraryTorchFlame());
-    case sanctum::InteractionId::LibraryWindow: return toGlm(sanctum::libraryWindowBase()) + glm::vec3(0.0F, 1.8F, 0.0F);
+    case sanctum::InteractionId::LibraryCandle: return toGlm(sanctum::libraryTableCandleBase()) + glm::vec3(0.0F, 0.14F, 0.0F);
     case sanctum::InteractionId::LibraryTable: return {0.0F, sanctum::libraryTableHeight * 0.5F, sanctum::libraryDeskZ()};
     case sanctum::InteractionId::RelicAltar: return {0.0F, 0.90F, 0.0F};
     case sanctum::InteractionId::RelicCircle: return {0.0F, 0.05F, 0.0F};
@@ -2448,6 +2432,7 @@ CameraFrame blendCamera(const CameraFrame& from, const CameraFrame& to, float am
 void startInteraction(sanctum::InteractionId id) {
     const auto n = static_cast<int>(id);
     const glm::vec3 player = toGlm(navigation.playerPosition());
+    navigation.setCameraShake({}, 0.0F);
     gInteractionSavedView = navigation.view();
     gInteractionSavedPerspective = navigation.perspectiveStyle();
     gInteractionStartCamera = navigation.camera(gAspect);
@@ -2456,12 +2441,6 @@ void startInteraction(sanctum::InteractionId id) {
     gActiveInteraction = n;
     gInteractionElapsed = 0.0F;
     gInteractionPlayerPosition = player;
-    if (id == sanctum::InteractionId::LibraryWindow) {
-        const glm::vec3 forward = glm::normalize(toGlm(gInteractionPresetCamera.target) - toGlm(gInteractionPresetCamera.eye));
-        const auto view = sanctum::DoomView{{gInteractionPresetCamera.eye.x, gInteractionPresetCamera.eye.y, gInteractionPresetCamera.eye.z},
-                                            {forward.x, forward.y, forward.z}};
-        gStorm.strike(view.eye, view.forward);
-    }
 }
 
 // One registry per scene; the closest valid target in the active scene wins.
@@ -2487,7 +2466,7 @@ struct Interactions {
                             false});
         libraryTargets.add(target(sanctum::InteractionId::LibraryBooks, "Magic book set"));
         libraryTargets.add(target(sanctum::InteractionId::LibraryTorch, "Wall torch"));
-        libraryTargets.add(target(sanctum::InteractionId::LibraryWindow, "Medieval window"));
+        libraryTargets.add(target(sanctum::InteractionId::LibraryCandle, "Table candle"));
         libraryTargets.add(target(sanctum::InteractionId::LibraryTable, "Wooden reading table"));
         relicTargets.add(target(sanctum::InteractionId::RelicAltar, "Stone column altar and relic"));
         relicTargets.add(target(sanctum::InteractionId::RelicCircle, "Spell circle"));
@@ -2537,28 +2516,6 @@ void updateInteraction(float deltaSeconds) {
     }
 }
 
-void setHorrorEnabled(bool enabled) {
-    if (gHorrorEnabled == enabled) return;
-    if (enabled) {
-        gHorrorSavedStormCountdown = gStorm.secondsToNextStrike();
-        gHorrorTime = 0.0F;
-    }
-    gHorrorEnabled = enabled;
-    if (!enabled) {
-        gLibraryLighting = gOriginalLibraryLighting;
-        gRelicRoomLighting = gOriginalRelicRoomLighting;
-        gDoom.config() = gOriginalDoomConfig;
-        gStorm.config() = gOriginalStormConfig;
-        gStorm.setSecondsToNextStrike(gHorrorSavedStormCountdown - gHorrorTime);
-        navigation.setCameraShake({}, 0.0F);
-        gHorrorTime = 0.0F;
-        std::printf("[Horror] off; lighting, Doom and storm values restored\n");
-    } else {
-        std::printf("[Horror] on\n");
-    }
-    std::fflush(stdout);
-}
-
 void updateRoomEffects(float deltaSeconds) {
     gHorrorTime += deltaSeconds;
     gLibraryLighting = gOriginalLibraryLighting;
@@ -2587,6 +2544,9 @@ void updateRoomEffects(float deltaSeconds) {
 
     if (gActiveInteraction == static_cast<int>(sanctum::InteractionId::LibraryTorch)) {
         gLibraryLighting.candles[3].intensity *= std::clamp(torchInteractionLight(), 0.0F, 1.5F);
+    }
+    if (gActiveInteraction == static_cast<int>(sanctum::InteractionId::LibraryCandle)) {
+        gLibraryLighting.candles[0].intensity *= 1.0F + gInteractionConfig.candleLightBoost * interactionEnvelope();
     }
     if (gActiveInteraction == static_cast<int>(sanctum::InteractionId::LibraryTable)) {
         const float p = interactionEnvelope();
@@ -2618,13 +2578,18 @@ void updateRoomEffects(float deltaSeconds) {
         gRelicRoomLighting.spot.intensity *= flicker;
         gRelicRoomLighting.pictureEmissive *= flicker;
         gDoom.config().stayDuration = gHorrorConfig.doomStaySeconds;
+        gStorm.config().enabled = true;
         gStorm.config().strikeMinSeconds = gHorrorConfig.stormMinSeconds;
         gStorm.config().strikeMaxSeconds = gHorrorConfig.stormMaxSeconds;
-        const float t = glm::two_pi<float>() * gHorrorConfig.cameraShakeHz * gHorrorTime;
-        navigation.setCameraShake({gHorrorConfig.cameraShakeMeters * std::sin(t),
-                                   gHorrorConfig.cameraShakeMeters * 0.55F * std::sin(t * 1.37F),
-                                   gHorrorConfig.cameraShakeMeters * std::cos(t * 0.83F)},
-                                  gHorrorConfig.cameraRollRadians * std::sin(t * 0.7F));
+        if (gActiveInteraction < 0 && !navigation.hasCameraOverride()) {
+            const float t = glm::two_pi<float>() * gHorrorConfig.cameraShakeHz * gHorrorTime;
+            navigation.setCameraShake({gHorrorConfig.cameraShakeMeters * std::sin(t),
+                                       gHorrorConfig.cameraShakeMeters * 0.55F * std::sin(t * 1.37F),
+                                       gHorrorConfig.cameraShakeMeters * std::cos(t * 0.83F)},
+                                      gHorrorConfig.cameraRollRadians * std::sin(t * 0.7F));
+        } else {
+            navigation.setCameraShake({}, 0.0F);
+        }
     } else {
         navigation.setCameraShake({}, 0.0F);
     }
@@ -2690,7 +2655,7 @@ void initDoom() {
         const sanctum::DoomStalkerConfig& c = gDoom.config();
         const float quoteSeconds = gAudioSystem.startDoomAppearance(
             doomVoicePosition(), c.voiceVolume, c.clockVolume, c.voiceMinDistance, c.voiceMaxDistance);
-        if (!gHorrorEnabled) gDoom.extendStayForAudio(quoteSeconds);
+        gDoom.extendStayForAudio(quoteSeconds);
         static bool firstAppearanceLogged = false;
         if (!firstAppearanceLogged) {
             firstAppearanceLogged = true;
@@ -2735,7 +2700,7 @@ void updateDoom(float deltaSeconds) {
         gStorm.update(deltaSeconds);
         gDoom.update(deltaSeconds, navigation.playerPosition(), view);
     }
-    gStormAudio.update(gStorm.config().rainVolume, inLibrary);
+    gStormAudio.update(gStorm.config().enabled ? gStorm.config().rainVolume : 0.0F, inLibrary);
     const sanctum::DoomStalkerConfig& c = gDoom.config();
     const bool present = inLibrary && gDoom.present();
     gAudioSystem.update(deltaSeconds, view.eye, view.forward, doomVoicePosition(), present,
@@ -2769,6 +2734,32 @@ void updateDoom(float deltaSeconds) {
         gDoomBurstLights[i] = {burstAt[i], color * c.burstLightIntensity * burst,
                                {c.burstAttenuation[0], c.burstAttenuation[1], c.burstAttenuation[2]}};
     }
+}
+
+void setHorrorEnabled(bool enabled) {
+    if (gHorrorEnabled == enabled) return;
+    if (enabled) {
+        gHorrorTime = 0.0F;
+        if (!gDoom.enabled()) gDoom.setEnabled(true);
+    }
+    gHorrorEnabled = enabled;
+    if (!enabled) {
+        gDoom.setEnabled(false);
+        gAudioSystem.stopDoomAudio(0.0F);
+        gDoomBurst = 0.0F;
+        gDoomVignettePulse = 0.0F;
+        gStorm.stop();
+        gLibraryLighting = gOriginalLibraryLighting;
+        gRelicRoomLighting = gOriginalRelicRoomLighting;
+        gDoom.config() = gOriginalDoomConfig;
+        gStorm.config() = gOriginalStormConfig;
+        navigation.setCameraShake({}, 0.0F);
+        gHorrorTime = 0.0F;
+        std::printf("[Horror] off; Doom, storm and lighting restored\n");
+    } else {
+        std::printf("[Horror] on (Doom stalker mode)\n");
+    }
+    std::fflush(stdout);
 }
 
 // Doom and the solid halo sphere in his hand. Leaves the static model program bound.
@@ -2893,6 +2884,7 @@ struct StormRenderer {
     void draw(const FrameData& frame, const Mesh& quad) {
         const sanctum::StormConfig& c = gStorm.config();
         const float flash = gStorm.flash();
+        if (!c.enabled && flash <= 0.0F) return;
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE);
         glDepthMask(GL_FALSE);
@@ -3399,13 +3391,15 @@ void renderFrame(GLFWwindow* window) {
         models.begin(frame);
         models.drawRoomMesh(relicShell.stone, cut);
         models.drawRoomMesh(relicShell.rock, cut, models.rock);
+        drawRelicCaveWalls(cut, ModelPass::Opaque);
         drawRoomModels(false, layout, cut, ModelPass::Opaque);
-        effects.drawSky(relicShell.sky, frame, cut);
+        if (relicShell.sky.vao != 0) effects.drawSky(relicShell.sky, frame, cut);
         pictures.draw(frame, effects.quad);
 
         glEnable(GL_BLEND);
         glDepthMask(GL_FALSE);
         models.begin(frame);
+        drawRelicCaveWalls(cut, ModelPass::Blend);
         drawRoomModels(false, layout, cut, ModelPass::Blend);
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
@@ -3685,6 +3679,8 @@ int main(int argc, char* argv[]) {
     glfwSetWindowRefreshCallback(window, onWindowRefresh);
 
     glEnable(GL_MULTISAMPLE);
+    gDoom.setEnabled(false);
+    gStorm.config().enabled = false;
     gOriginalLibraryLighting = gLibraryLighting;
     gOriginalRelicRoomLighting = gRelicRoomLighting;
     gOriginalDoomConfig = gDoom.config();

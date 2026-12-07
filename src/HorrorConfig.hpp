@@ -13,7 +13,7 @@ struct HorrorConfig {
     float cameraShakeHz{7.0F};
     float objectDriftMeters{0.045F};
     float objectTiltDegrees{2.5F};
-    float doomStaySeconds{7.0F};
+    float doomStaySeconds{16.0F};
     float stormMinSeconds{2.5F};
     float stormMaxSeconds{5.0F};
 };

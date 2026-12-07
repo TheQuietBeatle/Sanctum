@@ -66,12 +66,13 @@ constexpr float relicCeilingYawDegrees = -25.5F;
 constexpr float relicCeilingHalfSize = 5.8F;
 constexpr float relicCeilingRockLip = 7.7F;
 [[nodiscard]] Vec3 relicCeilingCenter();
-// Library medieval window: on the east wall at gallery level, 3.6 m tall (1.46 m wide).
-constexpr float libraryWindowWallX = 8.66F;
-constexpr float libraryWindowSill = 5.4F;
-constexpr float libraryWindowHeight = 3.6F;
-constexpr float libraryWindowZ = 3.0F;
-[[nodiscard]] Vec3 libraryWindowBase();
+// Cave Entrance Wall Scan: used as the four walls of the Relic Room (drawn separately from the
+// table so it can appear on all four sides without repeating in relicRoomModels()).
+inline constexpr const char* relicCaveWallModelPath = "models/cave_entrance_wall_scan/scene.gltf";
+
+// Library table candle cluster: on the reading table beside the magic book set.
+constexpr float libraryTableCandleHeight = 0.28F;
+[[nodiscard]] Vec3 libraryTableCandleBase();
 // Library wall torch: bounding-box base on the west middle pier, and its flame (light) point.
 constexpr float libraryTorchHeight = 0.80F; // with its flame cards; the torch itself is 0.6 m
 [[nodiscard]] Vec3 libraryTorchBase();

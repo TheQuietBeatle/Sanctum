@@ -34,7 +34,7 @@ struct RelicMoonLight {
     float windowCenterY{7.0F};
     glm::vec2 windowHalfSize{0.7F, 1.2F};        // half width (z), half height (y)
     float edgeSoftness{0.08F};
-    bool enabled{true};
+    bool enabled{false}; // solid cave walls replace the windowed stone shell
 };
 
 // A steady point light (no flicker).
@@ -65,9 +65,8 @@ struct RelicRoomLighting {
 
 // Positions of the props the lights belong to (shared with the demo's drawing code).
 namespace relic_props {
-// West wall niche at z = 0: opening 1.6 m wide, sill 0.6 m, 0.45 m deep (back at x = -12.45).
-// The candle stands on the sill, 0.2 m in from the room-side edge of the niche.
-inline glm::vec3 nicheCandleBase() { return {-12.2F, 0.6F, 0.0F}; }
+// Candle stand beside the west cave wall at z = 0, just inside the rock face.
+inline glm::vec3 nicheCandleBase() { return {-10.6F, 0.0F, 0.0F}; }
 // Iron candle stand beside the altar (its base is 1.0 m square, blocked circle r 1.0), on the
 // side facing the spawn and the rotunda's gap, just inside the spell circle.
 inline glm::vec3 altarStandBase() { return {1.05F, 0.0F, 0.85F}; }
@@ -90,7 +89,7 @@ inline RelicRoomLighting makeRelicRoomLighting() {
     // Flames sit 0.05 m above each candle; the light is 0.1 m above the flame.
     const glm::vec3 flame{0.0F, p::candleHeight + 0.15F, 0.0F};
     const glm::vec3 onStand{0.0F, p::standHeight, 0.0F};
-    l.candles[0].position = p::nicheCandleBase() + flame + glm::vec3(0.15F, 0.0F, 0.0F); // just outside the niche
+    l.candles[0].position = p::nicheCandleBase() + onStand + flame;
     l.candles[0].intensity = 2.2F;
     l.candles[0].seed = 0.0F;
     l.candles[1].position = p::altarStandBase() + onStand + flame;

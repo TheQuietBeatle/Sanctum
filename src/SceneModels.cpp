@@ -55,10 +55,9 @@ const std::vector<ModelSlot>& libraryModels() {
         {"Library hall", "models/library/scene.gltf",
          {0.0F, -0.0075F * libraryHallScale, 0.0F}, 0.0F, 3.0F * libraryHallScale, SizeMode::Height, 0.0F, 0.0F,
          true, true, libraryHallStretchZ},
-        // On the east wall at gallery level, where the moon (high in the east) shines in: the
-        // Library's moonlight mask is this window's opening (LibraryLighting).
-        {"Medieval window", "models/stylized_medieval_window/scene.gltf",
-         libraryWindowBase(), 90.0F, libraryWindowHeight, SizeMode::Height},
+        // On the reading table beside the book set: replaces the procedural table candle.
+        {"Table candle", "models/candle_light/scene.gltf",
+         libraryTableCandleBase(), 0.0F, libraryTableCandleHeight, SizeMode::Height},
         // Reading table on the rug in the nave (blocked box in the Library layout).
         {"Wooden table", "models/wooden_table/scene.gltf",
          {0.0F, 0.0F, libraryDeskZ()}, 0.0F, libraryTableHeight, SizeMode::Height},
@@ -85,10 +84,9 @@ Vec3 relicCeilingCenter() {
     return {0.059F, 8.00F, 0.113F};
 }
 
-Vec3 libraryWindowBase() {
-    // East wall at gallery level: its inner face is at x = 8.66 (measured on the hall model,
-    // y 5.1-9.3). The window (0.22 m deep at this size) stands just in front of it.
-    return {libraryWindowWallX - 0.13F, libraryWindowSill, libraryWindowZ};
+Vec3 libraryTableCandleBase() {
+    // At the +X end of the reading table beside the magic book set (tabletop at libraryTableHeight).
+    return {0.62F, libraryTableHeight, libraryDeskZ() + 0.18F};
 }
 
 Vec3 libraryTorchBase() {

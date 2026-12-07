@@ -1,0 +1,8 @@
+Model Information:
+* title:	Cave Entrance Wall Scan
+* source:	https://sketchfab.com/3d-models/cave-entrance-wall-scan-03ee6f760dbe4c69a02141cb3608acbf
+* author:	TetraCG (https://sketchfab.com/tetracg)
+
+Model License:
+* license type:	SKETCHFAB Standard (https://sketchfab.com/licenses)
+* requirements:	Under basic restrictions, use worldwide, on all types of media, commercially or not, and in all types of derivative works

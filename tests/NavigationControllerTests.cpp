@@ -587,9 +587,14 @@ void modelTablesHaveNoRepeats() {
     const auto& relic = sanctum::relicRoomModels();
     const std::string dome = "models/wooden_dome_from_longfusi/scene_simplified.gltf";
     const std::string altar = "models/stone_column/scene_altar.gltf";
-    const std::string window = "models/stylized_medieval_window/scene.gltf";
+    const std::string candle = "models/candle_light/scene.gltf";
     expect(count(library, "models/torch/scene.gltf") == 1 && count(relic, "models/torch/scene.gltf") == 0,
            "the torch should be used once, in the Library");
+    expect(count(library, candle) == 1 && count(relic, candle) == 0,
+           "the candle cluster should be used once, in the Library");
+    expect(count(library, "models/stylized_medieval_window/scene.gltf") == 0 &&
+               count(relic, "models/stylized_medieval_window/scene.gltf") == 0,
+           "the medieval window should be removed from the Library");
     expect(count(relic, dome) == 1 && count(library, dome) == 0 &&
                count(library, "models/wooden_dome_from_longfusi/scene.gltf") == 0 &&
                count(relic, "models/wooden_dome_from_longfusi/scene.gltf") == 0,
@@ -600,13 +605,14 @@ void modelTablesHaveNoRepeats() {
     expect(count(library, sanctum::doomModelPath) == 0 && count(relic, sanctum::doomModelPath) == 0 &&
                sanctum::playerModelPath != std::string(sanctum::doomModelPath),
            "Doom is drawn by the stalker (Library only), not from a model table");
+    expect(count(library, sanctum::relicCaveWallModelPath) == 0 && count(relic, sanctum::relicCaveWallModelPath) == 0,
+           "the cave wall scan is drawn for the Relic Room walls, not repeated in a model table");
     int placedLibrary = 0;
     for (const sanctum::ModelSlot& slot : library) {
         placedLibrary += slot.placed ? 1 : 0;
-        if (slot.path == window) {
-            expect(slot.placed && close(slot.position.z, sanctum::libraryWindowZ) &&
-                       slot.position.x < sanctum::libraryWindowWallX && slot.position.x > sanctum::libraryWindowWallX - 0.5F,
-                   "the medieval window should be placed on the east wall");
+        if (slot.path == candle) {
+            expect(slot.placed && close(slot.position.y, sanctum::libraryTableHeight, 0.001F),
+                   "the table candle should stand on the reading table");
         }
     }
     expect(placedLibrary == 5, "the Library table should place 5 models (Doom makes 6)");
