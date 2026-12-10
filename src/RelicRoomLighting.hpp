@@ -132,7 +132,8 @@ inline RelicRoomLighting makeRelicRoomLighting() {
     lighting.spot.color = {1.0F, 0.92F, 0.8F};
     lighting.spot.intensity = 3.0F;
     // NOTE: the demo's per-frame lighting update overwrites innerDegrees / outerDegrees every frame
-    // (10 +- 1.5 and 16 +- 1.8 degrees, a slow pulse), so these two starting values never show.
+    // (10 +- 1.5 and 16 +- 1.8 degrees, a slow pulse), so these two values only matter during the
+    // altar interaction, which blends the cone from them (updateRoomEffects in the demo).
     lighting.spot.innerDegrees = 12.0F;
     lighting.spot.outerDegrees = 18.0F;
     lighting.spot.attenuation = {1.0F, 0.0F, 0.02F};
