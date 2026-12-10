@@ -1,3 +1,10 @@
+// Model.hpp
+// The in-memory form of an imported 3D model (meshes on the GPU, materials, skeleton) and
+// loadModel(), which builds it from a model file with Assimp (see Model.cpp).
+// NavigationDemoGL.cpp loads every scene model, the player and Doom with loadModel() and draws
+// each one with its own model matrix (Spec, Scenes: models loaded from external files, each placed
+// by its own model matrix). Animator.hpp poses the skinned ones.
+//
 #pragma once
 
 #include <glad/gl.h>
@@ -8,6 +15,8 @@
 
 namespace sanctum {
 
+// How a material handles transparency: Opaque (none), Mask (pixels below alphaCutoff are cut
+// out, e.g. leaves), Blend (see-through, e.g. glass).
 enum class AlphaMode { Opaque, Mask, Blend };
 
 // Subset of a model material (glTF PBR, or OBJ/FBX Phong mapped to it) that the demo's
@@ -52,6 +61,7 @@ struct ModelBone {
     glm::mat4 inverseBind{1.0F};
 };
 
+// A whole loaded model: what loadModel() returns.
 struct Model {
     std::vector<ModelPrimitive> primitives;
     std::vector<ModelMaterial> materials;
@@ -64,6 +74,7 @@ struct Model {
     std::vector<ModelNode> nodes; // scene node tree (parents first)
     std::vector<ModelBone> bones; // only when skinned; vertex bone ids index this
 
+    // Width / height / depth of the rest-pose bounding box (used to scale models to real sizes).
     [[nodiscard]] glm::vec3 size() const { return boundsMax - boundsMin; }
     [[nodiscard]] int findNode(const std::string& name) const;
     [[nodiscard]] bool isNodeOrDescendant(int nodeIndex, int ancestorIndex) const;
