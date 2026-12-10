@@ -1,3 +1,7 @@
+// StormAudio.hpp
+// The sound of the Library's lightning storm (rain + thunder). Owned by NavigationDemoGL.cpp
+// (gStormAudio) and driven by the StormSystem's events. See StormAudio.cpp for the details.
+//
 #pragma once
 
 // The storm's sound, cut from one recording (assets/audio): a steady rain loop and four
