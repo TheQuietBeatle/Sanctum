@@ -1,3 +1,18 @@
+// NavigationController.cpp
+// The player's movement and every camera, independent of OpenGL and GLFW (see
+// NavigationController.hpp). It holds the two scene layouts (room size, walkable limits,
+// obstacles, spawn point), moves the player with W/A/S/D and the arrow keys (time-based),
+// keeps them inside the walls and out of obstacles, switches scenes, and computes the camera
+// for the first-person, third-person, Top, Front and Side views.
+// NavigationDemoGL.cpp owns one global instance (`navigation`): its key callback translates GLFW
+// keys into Key values for onKey(), main() calls update() every frame, and the renderer asks
+// camera() for the view to draw. The headless tests drive the same class without a window.
+//
+// Spec items implemented here: keyboard-only navigation with time-based movement (Keyboard
+// navigation), scene boundaries the player cannot leave (Scenes), switching scenes with a key
+// at any time and in any order (Object Interactions), a camera attached to the player with
+// first- and third-person perspectives (Camera), and the Top / Front / Side views that frame
+// the whole scene with the player still movable (View Buttons).
 #include "sanctum/NavigationController.hpp"
 
 #include <algorithm>
@@ -12,6 +27,8 @@ namespace {
 constexpr float pi = 3.14159265358979323846F;
 constexpr float maxPitchRadians = 1.483529864F; // 85 degrees, just short of looking straight up.
 
+// update() never advances more than 0.05 s at once, so a long frame cannot push the player
+// through a wall.
 constexpr float maxDeltaSeconds = 0.05F;
 constexpr float minThirdPersonDistance = 2.0F;
 constexpr float maxThirdPersonDistance = 5.0F;
@@ -22,6 +39,9 @@ constexpr float playerClearance = 0.35F; // added around measured obstacle footp
 // The layouts hold a std::vector, so they are built on first use (function-local statics):
 // a NavigationController at namespace scope in another file (the demo's global) would
 // otherwise read them before their dynamic initialisation and see all zeros.
+// Builds the Library's layout once (called by libraryLayout()). The SceneLayout fields, in order:
+// centre, room extents (minX, maxX, minZ, maxZ), height, walk limits (walkMinX, walkMaxX,
+// walkMinZ, walkMaxZ), spawn position, spawn yaw, blocked circles, blocked boxes.
 SceneLayout makeLibraryLayout() {
 // The Library is the "library" model (assets/models/library): a gothic hall with a vaulted
 // nave, two rows of piers, wall bookcases under side galleries, an apse at +Z and a double
@@ -36,27 +56,27 @@ SceneLayout makeLibraryLayout() {
 // - blocked: eight piers (boxes), two small columns by the apse (circles) and the reading
 //   table (wooden_table model) on the rug in the nave; each grows by 0.35 m of clearance.
 // The player starts by the east door (model z = -1.461), facing west into the hall.
-constexpr float s = libraryHallScale;
-constexpr float sz = libraryHallScaleZ;
+constexpr float hallScale = libraryHallScale;
+constexpr float hallScaleZ = libraryHallScaleZ;
 const auto pier = [](float x, float z, float halfX, float halfZ) {
-    constexpr float k = libraryHallScale;
-    constexpr float kz = libraryHallScaleZ;
-    return BlockedBox{{x * k, 0.0F, z * kz}, halfX * k + playerClearance, halfZ * kz + playerClearance};
+    constexpr float pierScale = libraryHallScale;
+    constexpr float pierScaleZ = libraryHallScaleZ;
+    return BlockedBox{{x * pierScale, 0.0F, z * pierScaleZ}, halfX * pierScale + playerClearance, halfZ * pierScaleZ + playerClearance};
 };
-const float walkMaxX = 1.710F * s - 0.8F;
+const float walkMaxX = 1.710F * hallScale - 0.8F;
 return SceneLayout{
     {0.0F, 0.0F, 0.0F},
-    -2.2392F * s, 2.2392F * s,
-    -2.4079F * sz, 2.4079F * sz,
-    3.0F * s,
-    -1.719F * s + 0.8F, walkMaxX,
-    -2.180F * sz + 0.8F, 1.418F * sz - 0.8F,
-    {walkMaxX - 0.4F, 0.0F, -1.461F * sz},
+    -2.2392F * hallScale, 2.2392F * hallScale,
+    -2.4079F * hallScaleZ, 2.4079F * hallScaleZ,
+    3.0F * hallScale,
+    -1.719F * hallScale + 0.8F, walkMaxX,
+    -2.180F * hallScaleZ + 0.8F, 1.418F * hallScaleZ - 0.8F,
+    {walkMaxX - 0.4F, 0.0F, -1.461F * hallScaleZ},
     pi * 0.5F, // facing -X
     {
         // small columns at the apse (stretched to ovals: the circle covers the long side)
-        {{-1.072F * s, 0.0F, 1.033F * sz}, 0.044F * sz + playerClearance},
-        {{1.064F * s, 0.0F, 1.033F * sz}, 0.044F * sz + playerClearance},
+        {{-1.072F * hallScale, 0.0F, 1.033F * hallScaleZ}, 0.044F * hallScaleZ + playerClearance},
+        {{1.064F * hallScale, 0.0F, 1.033F * hallScaleZ}, 0.044F * hallScaleZ + playerClearance},
     },
     {
         pier(-1.287F, 0.428F, 0.067F, 0.115F), // west row, south to north
@@ -78,6 +98,7 @@ return SceneLayout{
 // Blocked circles: the central altar, then the nine columns of the gothic rotunda
 // (model scaled to 6 m, turned 20 degrees so a gap faces the spawn point). Column centres
 // were measured from the model's vertices at floor level; their plinths are 0.68 m wide.
+// Builds the Relic Room's layout once (called by relicRoomLayout()); same field order as above.
 SceneLayout makeRelicRoomLayout() {
 return SceneLayout{
     {0.0F, 0.0F, 0.0F},
@@ -108,24 +129,26 @@ return SceneLayout{
 };
 }
 
+// The Library layout, built and checked on first use and then kept (function-local static).
 const SceneLayout& libraryLayout() {
     static const SceneLayout layout = [] {
-        SceneLayout l = makeLibraryLayout();
-        validateLayout(l, "Library");
-        return l;
+        SceneLayout built = makeLibraryLayout();
+        validateLayout(built, "Library");
+        return built;
     }();
     return layout;
 }
 
 const SceneLayout& relicRoomLayout() {
     static const SceneLayout layout = [] {
-        SceneLayout l = makeRelicRoomLayout();
-        validateLayout(l, "Relic Room");
-        return l;
+        SceneLayout built = makeRelicRoomLayout();
+        validateLayout(built, "Relic Room");
+        return built;
     }();
     return layout;
 }
 
+// Returns a usable aspect ratio (width / height); called by orthographicCamera().
 float clampFiniteAspect(float aspectRatio) {
     // A minimized or not-yet-sized window can briefly report an invalid aspect ratio.
     if (!std::isfinite(aspectRatio) || aspectRatio <= 0.0F) {
@@ -155,16 +178,19 @@ float dot(Vec3 a, Vec3 b) {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
+// Rotates vector v by angleRadians around unitAxis. Used to roll the camera's up vector for the
+// horror-mode camera shake.
 Vec3 rotateAroundAxis(Vec3 v, Vec3 unitAxis, float angleRadians) {
     // Rodrigues' rotation formula around `unitAxis`.
-    const float c = std::cos(angleRadians);
-    const float s = std::sin(angleRadians);
-    const Vec3 term1 = scale(v, c);
-    const Vec3 term2 = scale(cross(unitAxis, v), s);
-    const Vec3 term3 = scale(unitAxis, dot(unitAxis, v) * (1.0F - c));
+    const float cosAngle = std::cos(angleRadians);
+    const float sinAngle = std::sin(angleRadians);
+    const Vec3 term1 = scale(v, cosAngle);
+    const Vec3 term2 = scale(cross(unitAxis, v), sinAngle);
+    const Vec3 term3 = scale(unitAxis, dot(unitAxis, v) * (1.0F - cosAngle));
     return add(add(term1, term2), term3);
 }
 
+// Unit direction the player looks in, from yaw (left/right) and pitch (up/down), in radians.
 Vec3 forwardFor(float yaw, float pitch) {
     // At yaw=0 and pitch=0, forward points along negative Z.
     // Yaw turns left/right; pitch tilts the viewing direction up/down.
@@ -176,12 +202,17 @@ Vec3 forwardFor(float yaw, float pitch) {
     };
 }
 
+// Builds a fixed-view camera (no perspective: parallel projection) whose visible area covers
+// horizontalExtent x verticalExtent metres of the room, whatever the window's shape.
+// Called by NavigationController::fixedCamera() for the Top, Front and Side views.
 CameraFrame orthographicCamera(Vec3 eye, Vec3 target, Vec3 up,
                                float horizontalExtent, float verticalExtent,
                                float aspectRatio) {
     // Fit the requested room extents to the viewport, with a little breathing room.
     constexpr float framingMargin = 1.12F;
     const float aspect = clampFiniteAspect(aspectRatio);
+    // Pick the half-height so that BOTH the room's height and its width fit on screen
+    // (Spec, View Buttons: each view frames the whole scene).
     const float halfHeight = std::max(verticalExtent * 0.5F,
                                       horizontalExtent * 0.5F / aspect) * framingMargin;
     const float halfWidth = halfHeight * aspect;
@@ -198,52 +229,56 @@ CameraFrame orthographicCamera(Vec3 eye, Vec3 target, Vec3 up,
 
 } // namespace
 
-std::string layoutProblem(const SceneLayout& l, const std::string& sceneName) {
+// Checks a layout for mistakes (see the .hpp). Returns "" when the layout is fine.
+// Called by validateLayout() and by the tests.
+std::string layoutProblem(const SceneLayout& layout, const std::string& sceneName) {
     auto fail = [&](const char* what) { return "Scene '" + sceneName + "': " + what; };
-    const bool finite = std::isfinite(l.minX) && std::isfinite(l.maxX) && std::isfinite(l.minZ) &&
-                        std::isfinite(l.maxZ) && std::isfinite(l.walkMinX) && std::isfinite(l.walkMaxX) &&
-                        std::isfinite(l.walkMinZ) && std::isfinite(l.walkMaxZ) && std::isfinite(l.height);
+    const bool finite = std::isfinite(layout.minX) && std::isfinite(layout.maxX) && std::isfinite(layout.minZ) &&
+                        std::isfinite(layout.maxZ) && std::isfinite(layout.walkMinX) && std::isfinite(layout.walkMaxX) &&
+                        std::isfinite(layout.walkMinZ) && std::isfinite(layout.walkMaxZ) && std::isfinite(layout.height);
     if (!finite) return fail("extents and walk limits must be finite");
-    if (!(l.minX < l.maxX)) return fail("minX must be less than maxX");
-    if (!(l.minZ < l.maxZ)) return fail("minZ must be less than maxZ");
-    if (!(l.height > 0.0F)) return fail("height must be greater than 0");
-    if (!(l.maxX - l.minX > 2.0F * cameraWallMargin) || !(l.maxZ - l.minZ > 2.0F * cameraWallMargin)) {
+    if (!(layout.minX < layout.maxX)) return fail("minX must be less than maxX");
+    if (!(layout.minZ < layout.maxZ)) return fail("minZ must be less than maxZ");
+    if (!(layout.height > 0.0F)) return fail("height must be greater than 0");
+    if (!(layout.maxX - layout.minX > 2.0F * cameraWallMargin) || !(layout.maxZ - layout.minZ > 2.0F * cameraWallMargin)) {
         return fail("extents must be larger than 2 x the camera wall margin");
     }
-    if (!(l.walkMinX <= l.walkMaxX) || !(l.walkMinZ <= l.walkMaxZ)) {
+    if (!(layout.walkMinX <= layout.walkMaxX) || !(layout.walkMinZ <= layout.walkMaxZ)) {
         return fail("walk limits must have min <= max");
     }
-    if (l.walkMinX < l.minX || l.walkMaxX > l.maxX || l.walkMinZ < l.minZ || l.walkMaxZ > l.maxZ) {
+    if (layout.walkMinX < layout.minX || layout.walkMaxX > layout.maxX || layout.walkMinZ < layout.minZ || layout.walkMaxZ > layout.maxZ) {
         return fail("walk limits must lie inside the room extents");
     }
-    for (const BlockedCircle& c : l.blockedCircles) {
-        if (!std::isfinite(c.center.x) || !std::isfinite(c.center.z) || !(c.radius > 0.0F)) {
+    for (const BlockedCircle& circle : layout.blockedCircles) {
+        if (!std::isfinite(circle.center.x) || !std::isfinite(circle.center.z) || !(circle.radius > 0.0F)) {
             return fail("blocked circles must be finite with a positive radius");
         }
     }
-    for (const BlockedBox& b : l.blockedBoxes) {
-        if (!std::isfinite(b.center.x) || !std::isfinite(b.center.z) || !(b.halfX > 0.0F) ||
-            !(b.halfZ > 0.0F)) {
+    for (const BlockedBox& box : layout.blockedBoxes) {
+        if (!std::isfinite(box.center.x) || !std::isfinite(box.center.z) || !(box.halfX > 0.0F) ||
+            !(box.halfZ > 0.0F)) {
             return fail("blocked boxes must be finite with positive half sizes");
         }
     }
-    const Vec3 spawn = l.spawnPosition;
-    if (!(spawn.x >= l.walkMinX && spawn.x <= l.walkMaxX && spawn.z >= l.walkMinZ && spawn.z <= l.walkMaxZ)) {
+    const Vec3 spawn = layout.spawnPosition;
+    if (!(spawn.x >= layout.walkMinX && spawn.x <= layout.walkMaxX && spawn.z >= layout.walkMinZ && spawn.z <= layout.walkMaxZ)) {
         return fail("the spawn point must lie inside the walk limits");
     }
-    for (const BlockedCircle& c : l.blockedCircles) {
-        const float dx = spawn.x - c.center.x;
-        const float dz = spawn.z - c.center.z;
-        if (dx * dx + dz * dz < c.radius * c.radius) return fail("the spawn point is inside a blocked circle");
+    for (const BlockedCircle& circle : layout.blockedCircles) {
+        const float offsetX = spawn.x - circle.center.x;
+        const float offsetZ = spawn.z - circle.center.z;
+        if (offsetX * offsetX + offsetZ * offsetZ < circle.radius * circle.radius) return fail("the spawn point is inside a blocked circle");
     }
-    for (const BlockedBox& b : l.blockedBoxes) {
-        if (std::abs(spawn.x - b.center.x) < b.halfX && std::abs(spawn.z - b.center.z) < b.halfZ) {
+    for (const BlockedBox& box : layout.blockedBoxes) {
+        if (std::abs(spawn.x - box.center.x) < box.halfX && std::abs(spawn.z - box.center.z) < box.halfZ) {
             return fail("the spawn point is inside a blocked box");
         }
     }
     return {};
 }
 
+// Called when each layout is first built. In a Release build assert() is removed, so a bad
+// layout only prints the message.
 void validateLayout(const SceneLayout& layout, const std::string& sceneName) {
     const std::string problem = layoutProblem(layout, sceneName);
     if (!problem.empty()) {
@@ -252,6 +287,7 @@ void validateLayout(const SceneLayout& layout, const std::string& sceneName) {
     assert(problem.empty() && "Invalid SceneLayout (see message above)");
 }
 
+// Used everywhere the player or the camera is clamped to the room.
 float safeClamp(float value, float low, float high) {
     if (low > high) {
         static bool warned = false;
@@ -265,6 +301,7 @@ float safeClamp(float value, float low, float high) {
     return std::clamp(value, low, high);
 }
 
+// Starts the player at the Library spawn point; each scene remembers its own spawn until visited.
 NavigationController::NavigationController(NavigationConfig config)
     : config_(config),
       playerPosition_(libraryLayout().spawnPosition),
@@ -286,6 +323,9 @@ NavigationController::NavigationController(NavigationConfig config)
     snapThirdPersonEye();
 }
 
+// Called by the demo for every key press and release (already translated from GLFW).
+// Held keys (W/A/S/D, arrows) are only recorded here; update() moves the player while they are
+// down. View and scene keys act once, on the press.
 void NavigationController::onKey(Key key, bool isDown) {
     // Count is an array-size marker, not a physical key.
     if (key == Key::Count) {
@@ -314,6 +354,7 @@ void NavigationController::onKey(Key key, bool isDown) {
     case Key::Perspective:
         if (!cameraOverride_) activateView(ViewMode::Perspective);
         break;
+    // Spec, Object Interactions: a keypress switches scenes, at any time, without a restart.
     case Key::ToggleScene:
         toggleScene();
         break;
@@ -325,6 +366,7 @@ void NavigationController::onKey(Key key, bool isDown) {
     }
 }
 
+// Called by the demo when the right mouse button is pressed or released.
 void NavigationController::onMouseLook(bool active) {
     if (active && !mouseLookActive_) {
         mouseLookActive_ = true;
@@ -335,6 +377,7 @@ void NavigationController::onMouseLook(bool active) {
     }
 }
 
+// Called by the demo's cursor callback with how far the mouse moved, in pixels.
 void NavigationController::onMouseMove(float deltaX, float deltaY) {
     if (!mouseLookActive_) {
         return;
@@ -358,6 +401,7 @@ void NavigationController::onMouseMove(float deltaX, float deltaY) {
     }
 }
 
+// Called by the demo's scroll callback: zooms the third-person camera in or out.
 void NavigationController::onScroll(float deltaY) {
     if (cameraOverride_ || !std::isfinite(deltaY) || deltaY == 0.0F) {
         return;
@@ -367,6 +411,10 @@ void NavigationController::onScroll(float deltaY) {
         minThirdPersonDistance, maxThirdPersonDistance);
 }
 
+// Called once per frame by main(). Turns the view with the arrow keys, moves the player with
+// W/A/S/D, keeps them inside the scene, and smooths the third-person camera.
+// Spec, Keyboard navigation: movement is time-based (speed x deltaSeconds), so it is the same
+// at any frame rate.
 void NavigationController::update(float deltaSeconds) {
     hitBoundaryThisFrame_ = false;
     // The caller supplies elapsed seconds since the previous frame.
@@ -414,19 +462,23 @@ void NavigationController::update(float deltaSeconds) {
 
         playerPosition_.x += (forwardX * forwardInput + rightX * rightInput) * distance;
         playerPosition_.z += (forwardZ * forwardInput + rightZ * rightInput) * distance;
+        // Spec, Scenes: the player cannot move past the room's boundaries or through obstacles.
         hitBoundaryThisFrame_ = clampPlayerToScene();
     }
 
     if (view_ == ViewMode::Perspective &&
         perspectiveStyle_ == PerspectiveStyle::ThirdPerson) {
         const Vec3 targetEye = desiredThirdPersonEye();
-        const float alpha = 1.0F - std::exp(-10.0F * deltaSeconds);
-        smoothedThirdPersonEye_.x += (targetEye.x - smoothedThirdPersonEye_.x) * alpha;
-        smoothedThirdPersonEye_.y += (targetEye.y - smoothedThirdPersonEye_.y) * alpha;
-        smoothedThirdPersonEye_.z += (targetEye.z - smoothedThirdPersonEye_.z) * alpha;
+        // Exponential smoothing: the camera covers the same fraction of the remaining gap per second at
+        // any frame rate, so it follows the player softly instead of snapping.
+        const float smoothing = 1.0F - std::exp(-10.0F * deltaSeconds);
+        smoothedThirdPersonEye_.x += (targetEye.x - smoothedThirdPersonEye_.x) * smoothing;
+        smoothedThirdPersonEye_.y += (targetEye.y - smoothedThirdPersonEye_.y) * smoothing;
+        smoothedThirdPersonEye_.z += (targetEye.z - smoothedThirdPersonEye_.z) * smoothing;
     }
 }
 
+// Switches to a view directly. Called by activateView().
 void NavigationController::selectView(ViewMode view) {
     // Force a view and clear any camera cut that might otherwise override it.
     view_ = view;
@@ -434,6 +486,8 @@ void NavigationController::selectView(ViewMode view) {
     snapThirdPersonEye();
 }
 
+// Called when a view button is pressed (keys 1-4 / F1-F4 or a mouse click on the overlay).
+// Spec, View Buttons: Perspective toggles between the two perspective views.
 void NavigationController::activateView(ViewMode view) {
     // Pressing Perspective again toggles first-/third-person without leaving that mode.
     if (view == ViewMode::Perspective && view_ == ViewMode::Perspective) {
@@ -445,6 +499,8 @@ void NavigationController::activateView(ViewMode view) {
     selectView(view);
 }
 
+// Switches to `scene`, saving where the player was in the old one and restoring where they were
+// in the new one (clamped into its limits). Called by toggleScene() and by the demo's scene buttons.
 void NavigationController::selectScene(SceneId scene) {
     if (scene == scene_ || portalWorldLayout_) {
         return;
@@ -468,6 +524,7 @@ void NavigationController::toggleScene() {
     selectScene(scene_ == SceneId::Library ? SceneId::RelicRoom : SceneId::Library);
 }
 
+// (Portal worlds are only exercised by the tests; the demo does not call these two functions.)
 void NavigationController::enterPortalWorld(const SceneLayout& layout) {
     validateLayout(layout, "portal world");
     portalWorldLayout_ = layout;
@@ -493,11 +550,15 @@ void NavigationController::leavePortalWorld(Vec3 position, float yawRadians) {
     snapThirdPersonEye();
 }
 
+// Called every frame by the demo with Doom's position, so the player cannot walk through him.
 void NavigationController::setMovingObstacle(std::optional<BlockedCircle> circle, SceneId scene) {
     movingObstacle_ = circle;
     movingObstacleScene_ = scene;
 }
 
+// Called by the demo's interaction code: while an E interaction runs, its camera flies to the
+// object's preset position and back, and the player cannot move (Spec, Object Interactions:
+// the camera moves automatically to the object's predefined position, then returns).
 void NavigationController::setCameraOverride(std::optional<CameraFrame> camera) {
     // Supplying a frame enables a cutaway; nullopt removes the temporary camera.
     cameraOverride_ = camera;
@@ -506,6 +567,8 @@ void NavigationController::setCameraOverride(std::optional<CameraFrame> camera) 
     }
 }
 
+// Called for the N key: back to the normal third-person camera from any view
+// (Spec, View Buttons: the player can return to normal navigation).
 void NavigationController::returnToNavigation() {
     // Restore the standard camera, but deliberately keep player position and direction.
     cameraOverride_.reset();
@@ -514,6 +577,8 @@ void NavigationController::returnToNavigation() {
     snapThirdPersonEye();
 }
 
+// Called every frame by the demo's lighting update: a small offset and roll while horror mode is
+// on (Spec, Horror: the camera shakes), zero otherwise. Bad (NaN / infinite) values clear it.
 void NavigationController::setCameraShake(Vec3 offset, float rollRadians) {
     if (!std::isfinite(offset.x) || !std::isfinite(offset.y) ||
         !std::isfinite(offset.z) || !std::isfinite(rollRadians)) {
@@ -525,6 +590,8 @@ void NavigationController::setCameraShake(Vec3 offset, float rollRadians) {
     shakeRollRadians_ = rollRadians;
 }
 
+// Tells the renderer which room surface to leave out so a fixed view can see inside: the ceiling
+// from the Top, the +Z wall from the Front, the +X wall from the Side.
 RoomCutaway NavigationController::cutaway() const {
     if (cameraOverride_) {
         return {};
@@ -549,6 +616,7 @@ const SceneLayout& NavigationController::sceneLayout() const {
     return layoutFor(scene_);
 }
 
+// Static: lets other files (CaveCeiling, the demo) read a scene's layout without an instance.
 const SceneLayout& NavigationController::layoutFor(SceneId scene) {
     // One layout lookup is shared by camera framing and edge clamping.
     switch (scene) {
@@ -560,6 +628,7 @@ const SceneLayout& NavigationController::layoutFor(SceneId scene) {
     return libraryLayout();
 }
 
+// The camera to draw with this frame. Called by the demo's renderer every frame.
 CameraFrame NavigationController::camera(float viewportAspectRatio) const {
     // Scripted camera takes priority; otherwise choose player-following or fixed framing.
     CameraFrame frame;
@@ -571,24 +640,26 @@ CameraFrame NavigationController::camera(float viewportAspectRatio) const {
         frame = fixedCamera(viewportAspectRatio);
     }
 
+    // Horror-mode shake: move the eye and target together, so the whole view jolts.
     if (shakeOffset_.x != 0.0F || shakeOffset_.y != 0.0F || shakeOffset_.z != 0.0F) {
         frame.eye = add(frame.eye, shakeOffset_);
         frame.target = add(frame.target, shakeOffset_);
     }
 
+    // Horror-mode roll: tilt the camera's up vector around the viewing direction.
     if (shakeRollRadians_ != 0.0F) {
         const Vec3 viewDir{
             frame.target.x - frame.eye.x,
             frame.target.y - frame.eye.y,
             frame.target.z - frame.eye.z
         };
-        const float len = std::sqrt(dot(viewDir, viewDir));
-        if (len > 1e-6F) {
-            const Vec3 unitView = scale(viewDir, 1.0F / len);
+        const float viewLength = std::sqrt(dot(viewDir, viewDir));
+        if (viewLength > 1e-6F) {
+            const Vec3 unitView = scale(viewDir, 1.0F / viewLength);
             frame.up = rotateAroundAxis(frame.up, unitView, shakeRollRadians_);
-            const float upLen = std::sqrt(dot(frame.up, frame.up));
-            if (upLen > 1e-6F) {
-                frame.up = scale(frame.up, 1.0F / upLen);
+            const float upLength = std::sqrt(dot(frame.up, frame.up));
+            if (upLength > 1e-6F) {
+                frame.up = scale(frame.up, 1.0F / upLength);
             }
         }
     }
@@ -607,6 +678,9 @@ void NavigationController::setKeyDown(Key key, bool isDown) {
     }
 }
 
+// Pushes the player back inside the walk limits and out of every obstacle. Returns true if the
+// position had to change (the demo plays the boundary-hit sound on the first such frame).
+// Called by update() after each move, and after scene changes.
 bool NavigationController::clampPlayerToScene() {
     // Keep the player on the floor and clamp horizontal coordinates to walkable limits.
     const SceneLayout& layout = sceneLayout();
@@ -616,16 +690,17 @@ bool NavigationController::clampPlayerToScene() {
     playerPosition_.x = safeClamp(playerPosition_.x, layout.walkMinX, layout.walkMaxX);
     playerPosition_.z = safeClamp(playerPosition_.z, layout.walkMinZ, layout.walkMaxZ);
 
+    // If the player is inside the circle, move them to its edge along the line from its centre.
     const auto pushOutOf = [&](const BlockedCircle& circle) {
-        const float dx = playerPosition_.x - circle.center.x;
-        const float dz = playerPosition_.z - circle.center.z;
-        const float distSq = dx * dx + dz * dz;
+        const float offsetX = playerPosition_.x - circle.center.x;
+        const float offsetZ = playerPosition_.z - circle.center.z;
+        const float distanceSquared = offsetX * offsetX + offsetZ * offsetZ;
         const float radius = circle.radius;
-        if (radius > 0.0F && distSq < radius * radius) {
-            const float dist = std::sqrt(distSq);
-            if (dist > 1e-5F) {
-                playerPosition_.x = circle.center.x + (dx / dist) * radius;
-                playerPosition_.z = circle.center.z + (dz / dist) * radius;
+        if (radius > 0.0F && distanceSquared < radius * radius) {
+            const float distance = std::sqrt(distanceSquared);
+            if (distance > 1e-5F) {
+                playerPosition_.x = circle.center.x + (offsetX / distance) * radius;
+                playerPosition_.z = circle.center.z + (offsetZ / distance) * radius;
             } else {
                 playerPosition_.z = circle.center.z + radius;
             }
@@ -641,16 +716,16 @@ bool NavigationController::clampPlayerToScene() {
     }
 
     for (const BlockedBox& box : layout.blockedBoxes) {
-        const float dx = playerPosition_.x - box.center.x;
-        const float dz = playerPosition_.z - box.center.z;
-        const float overlapX = box.halfX - std::abs(dx);
-        const float overlapZ = box.halfZ - std::abs(dz);
+        const float offsetX = playerPosition_.x - box.center.x;
+        const float offsetZ = playerPosition_.z - box.center.z;
+        const float overlapX = box.halfX - std::abs(offsetX);
+        const float overlapZ = box.halfZ - std::abs(offsetZ);
         if (overlapX > 0.0F && overlapZ > 0.0F) {
             // Leave through the side the player is closest to.
             if (overlapX < overlapZ) {
-                playerPosition_.x = box.center.x + (dx < 0.0F ? -box.halfX : box.halfX);
+                playerPosition_.x = box.center.x + (offsetX < 0.0F ? -box.halfX : box.halfX);
             } else {
-                playerPosition_.z = box.center.z + (dz < 0.0F ? -box.halfZ : box.halfZ);
+                playerPosition_.z = box.center.z + (offsetZ < 0.0F ? -box.halfZ : box.halfZ);
             }
             playerPosition_.x = safeClamp(playerPosition_.x, layout.walkMinX, layout.walkMaxX);
             playerPosition_.z = safeClamp(playerPosition_.z, layout.walkMinZ, layout.walkMaxZ);
@@ -668,6 +743,9 @@ void NavigationController::switchPerspectiveStyle() {
                             : PerspectiveStyle::ThirdPerson;
 }
 
+// The Top, Front and Side views: orthographic cameras placed outside the room that frame the
+// whole scene (Spec, View Buttons: Top = from directly above, Front = from the front, Side = from
+// the side). The player keeps moving normally in these views.
 CameraFrame NavigationController::fixedCamera(float aspectRatio) const {
     const SceneLayout& layout = sceneLayout();
     const float width = layout.maxX - layout.minX;
@@ -699,6 +777,9 @@ CameraFrame NavigationController::fixedCamera(float aspectRatio) const {
     return perspectiveCamera();
 }
 
+// Where the third-person camera wants to be: behind the player (thirdPersonDistance_), 0.45 m to
+// the right (over the shoulder) and 2.25 m up, kept inside the room's walls.
+// Spec, Camera: third-person view floats behind / over the shoulder with the upper body visible.
 Vec3 NavigationController::desiredThirdPersonEye() const {
     const SceneLayout& layout = sceneLayout();
     const Vec3 horizontalForward = forwardFor(playerYawRadians_, 0.0F);
@@ -712,10 +793,13 @@ Vec3 NavigationController::desiredThirdPersonEye() const {
     return eye;
 }
 
+// Jumps the smoothed camera straight to its target (after a cut, so it does not glide across the room).
 void NavigationController::snapThirdPersonEye() {
     smoothedThirdPersonEye_ = desiredThirdPersonEye();
 }
 
+// The two player cameras. Spec, Camera: first person = the camera is the player's eyes (1.65 m
+// up); third person = behind and above the player, looking past their shoulder.
 CameraFrame NavigationController::perspectiveCamera() const {
     // Camera direction shares player yaw, so turning also changes movement direction.
     const Vec3 lookDirection = forwardFor(playerYawRadians_, viewPitchRadians_);
