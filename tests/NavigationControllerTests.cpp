@@ -1,3 +1,16 @@
+// NavigationControllerTests.cpp - automated tests for the GL-free game logic.
+//
+// What it does: builds the sanctum_navigation library's classes without any window or
+// OpenGL and checks them with expect(): movement, collisions and walk limits, scene switching,
+// camera views, interaction range/angle, the model tables, the Doom stalker, the storm, the
+// view buttons and the Relic Room's cave ceiling. Run with `ctest` (or run the
+// sanctum_navigation_tests program); it prints every failed check and returns a non-zero exit
+// code if any failed.
+//
+// How it connects: it includes the public headers in include/sanctum (the same code the
+// demo in src/NavigationDemoGL.cpp uses), so a passing run means the rules the demo relies
+// on hold. Many checks map to spec items (boundaries, time-based movement, interaction
+// range and angle, views framing the whole scene, no repeated models in the tables).
 #include "sanctum/NavigationController.hpp"
 #include "sanctum/CaveCeiling.hpp"
 #include "sanctum/DoomStalker.hpp"
@@ -34,6 +47,7 @@ void expect(bool condition, std::string_view message) {
     }
 }
 
+// True if a and b differ by at most `tolerance`.
 bool close(float a, float b, float tolerance = 0.001F) {
     // Floating-point movement is compared with a small tolerance, not exact equality.
     return std::abs(a - b) <= tolerance;
@@ -51,11 +65,13 @@ public:
     int texts{};
 };
 
+// Holds `key` down for `steps` updates of deltaSeconds each, then releases it. Used by most
+// movement tests to simulate the player holding a key.
 void stepMovement(sanctum::NavigationController& navigation, sanctum::Key key,
-                  int steps, float dt = 0.05F) {
+                  int steps, float deltaSeconds = 0.05F) {
     navigation.onKey(key, true);
     for (int i = 0; i < steps; ++i) {
-        navigation.update(dt);
+        navigation.update(deltaSeconds);
     }
     navigation.onKey(key, false);
 }
@@ -69,10 +85,14 @@ sanctum::SceneLayout openTestRoom() {
         -14.0F, 14.0F, -16.0F, 16.0F, {0.0F, 0.0F, 0.0F}, 0.0F, {}, {}};
 }
 
+// Moves `navigation` into the open test room (as a temporary "portal world" room).
 void enterOpenTestRoom(sanctum::NavigationController& navigation) {
     navigation.enterPortalWorld(openTestRoom());
 }
 
+// Spec, Keyboard navigation: movement must be time-based. Holding W for one second at 20 FPS
+// and at 100 FPS must end in the same place. Also checks that W still moves the player in a
+// fixed (Top) view (Spec, View Buttons: move the player normally in every view).
 void movementIsTimeBasedAndAvailableInFixedViews() {
     // Simulate the same one-second key hold using two different frame rates.
     sanctum::NavigationController slowFrames;
@@ -98,6 +118,8 @@ void movementIsTimeBasedAndAvailableInFixedViews() {
            "W movement should work while a fixed camera view is selected");
 }
 
+// Spec, Scenes: switching scenes with a keypress at any time. Checks walking to the walk limit,
+// switching scenes and coming back to the saved position.
 void sceneChangesAndSpawnRestoreWork() {
     // The Library spawn faces -X (west) by the east door; hold W long enough to cross the
     // hall (the row z = -5.5 is clear of piers and the desk) and stop at the west limit.
@@ -132,6 +154,8 @@ void sceneChangesAndSpawnRestoreWork() {
            "scene toggle should work and restore Relic Room position");
 }
 
+// Checks per-scene position memory, which walls the fixed views cut away, camera shake (horror
+// mode) and that movement keys are ignored while an interaction camera override is active.
 void sceneMemoryCutawayShakeAndOverrideKeysWork() {
     // 1. Scene memory: saves/restores position & yaw per scene, ignores same-scene call,
     //    and clears any camera override when switching scenes.
@@ -263,6 +287,8 @@ void sceneMemoryCutawayShakeAndOverrideKeysWork() {
     }
 }
 
+// Spec, Scenes: the player cannot move outside the boundaries. Walks into all four Relic Room
+// limits and the central pedestal, and checks the "hit a boundary" flag used for the bump sound.
 void relicRoomLimitsPedestalAndBoundaryFlagWork() {
     sanctum::NavigationController navigation;
     navigation.selectScene(sanctum::SceneId::RelicRoom);
@@ -356,6 +382,7 @@ void relicRoomLimitsPedestalAndBoundaryFlagWork() {
     }
 }
 
+// Checks the Relic Room's size, walk limits, spawn point and obstacle layout.
 void relicRoomLayoutMatchesSpec() {
     const sanctum::SceneLayout& room = sanctum::NavigationController::layoutFor(sanctum::SceneId::RelicRoom);
     expect(close(room.minX, -12.0F) && close(room.maxX, 12.0F) && close(room.minZ, -15.0F) &&
@@ -441,15 +468,17 @@ void relicRoomLayoutMatchesSpec() {
     }
 }
 
+// Spec, Object Interactions: an object can be triggered only within its own distance and
+// viewing angle, and pressing E outside them does nothing. Also: the closest valid target wins.
 void interactableRangeAngleAndClosestTargetWork() {
     // Range and angle: 2.5 m and 35 degrees by default.
     sanctum::Interactable item{"target", {0.0F, 1.5F, -2.0F}, 2.5F, 35.0F, {}};
     const sanctum::Vec3 origin{0.0F, 0.0F, 0.0F};
     expect(sanctum::canInteract(item, origin, 0.0F), "a target 2 m straight ahead should be usable");
     expect(!sanctum::canInteract(item, {0.0F, 0.0F, 0.6F}, 0.0F), "a target 2.6 m away should be out of range");
-    const float deg = 3.14159265F / 180.0F;
-    expect(sanctum::canInteract(item, origin, 34.0F * deg), "facing 34 degrees off should be within 35");
-    expect(!sanctum::canInteract(item, origin, 36.0F * deg), "facing 36 degrees off should be outside 35");
+    const float degreesToRadians = 3.14159265F / 180.0F;
+    expect(sanctum::canInteract(item, origin, 34.0F * degreesToRadians), "facing 34 degrees off should be within 35");
+    expect(!sanctum::canInteract(item, origin, 36.0F * degreesToRadians), "facing 36 degrees off should be outside 35");
     expect(!sanctum::canInteract(item, origin, 3.14159265F), "a target behind the player should be ignored");
     expect(close(sanctum::facingAngleDegrees(origin, 0.0F, {2.0F, 0.0F, 0.0F}), 90.0F),
            "a target to the side should be 90 degrees off");
@@ -469,6 +498,8 @@ void interactableRangeAngleAndClosestTargetWork() {
     expect(far.findTarget({0.0F, 0.0F, 9.0F}, 0.0F) == -1, "nothing in range should give -1");
 }
 
+// Checks the four location pictures in the Relic Room frames: sizes, placement on the walls,
+// reachable in front, and the "cover" crop that fills each opening without stretching.
 void locationPicturesReplaceThePortals() {
     const auto& pictures = sanctum::relicRoomPictures();
     expect(pictures.size() == 4, "the Relic Room should have four location pictures");
@@ -536,10 +567,13 @@ void locationPicturesReplaceThePortals() {
            "cover never shows more than the image (no bars)");
 }
 
+// True if none of v's components is NaN or infinite.
 bool finite(sanctum::Vec3 v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
 
+// Spec, View Buttons: in every scene and every view the player can still move, stays inside
+// the walk limits, and the camera values stay valid.
 void everySceneWorksInEveryView() {
     // The controller built before main() has a valid third-person eye inside the Library.
     const auto& library = sanctum::NavigationController::layoutFor(sanctum::SceneId::Library);
@@ -567,22 +601,24 @@ void everySceneWorksInEveryView() {
             stepMovement(nav, sanctum::Key::W, 40);
             stepMovement(nav, sanctum::Key::D, 40);
             nav.update(0.016F);
-            const sanctum::CameraFrame cam = nav.camera(16.0F / 9.0F);
-            const sanctum::Vec3 p = nav.playerPosition();
-            expect(finite(cam.eye) && finite(cam.target) && finite(p),
+            const sanctum::CameraFrame camera = nav.camera(16.0F / 9.0F);
+            const sanctum::Vec3 position = nav.playerPosition();
+            expect(finite(camera.eye) && finite(camera.target) && finite(position),
                    "camera and player should stay finite in every scene and view");
-            expect(p.x >= layout.walkMinX - 0.001F && p.x <= layout.walkMaxX + 0.001F &&
-                       p.z >= layout.walkMinZ - 0.001F && p.z <= layout.walkMaxZ + 0.001F,
+            expect(position.x >= layout.walkMinX - 0.001F && position.x <= layout.walkMaxX + 0.001F &&
+                       position.z >= layout.walkMinZ - 0.001F && position.z <= layout.walkMaxZ + 0.001F,
                    "the player should stay inside the walk limits in every scene and view");
-            if (!cam.orthographic) {
-                expect(cam.eye.x >= layout.minX && cam.eye.x <= layout.maxX &&
-                           cam.eye.z >= layout.minZ && cam.eye.z <= layout.maxZ,
+            if (!camera.orthographic) {
+                expect(camera.eye.x >= layout.minX && camera.eye.x <= layout.maxX &&
+                           camera.eye.z >= layout.minZ && camera.eye.z <= layout.maxZ,
                        "the perspective eye should stay inside the room in every scene");
             }
         }
     }
 }
 
+// Checks that broken room layouts (all zero, min/max swapped) are reported instead of
+// silently producing a broken camera.
 void invalidLayoutsAndInvertedClampsAreCaught() {
     sanctum::SceneLayout empty{}; // everything left at 0
     expect(sanctum::layoutProblem(empty, "Empty").find("Empty") != std::string::npos,
@@ -607,6 +643,10 @@ void invalidLayoutsAndInvertedClampsAreCaught() {
            "safeClamp should use the midpoint of an inverted range instead of asserting");
 }
 
+// Spec, Object Interactions: no model may repeat within a scene or between the scenes. Checks
+// the Library and Relic Room model tables (SceneModels.cpp), plus placement of some models.
+// Note: it checks the tables only; extra copies drawn directly by the demo (the candle_light
+// instances in NavigationDemoGL.cpp) are not part of the tables.
 void modelTablesHaveNoRepeats() {
     std::set<std::string> relicPaths;
     for (const sanctum::ModelSlot& slot : sanctum::relicRoomModels()) {
@@ -636,9 +676,9 @@ void modelTablesHaveNoRepeats() {
 
     // The models added with the stalker: each used once, in one scene only.
     auto count = [](const std::vector<sanctum::ModelSlot>& slots, const std::string& path) {
-        int n = 0;
-        for (const sanctum::ModelSlot& slot : slots) n += slot.path == path ? 1 : 0;
-        return n;
+        int matches = 0;
+        for (const sanctum::ModelSlot& slot : slots) matches += slot.path == path ? 1 : 0;
+        return matches;
     };
     const auto& library = sanctum::libraryModels();
     const auto& relic = sanctum::relicRoomModels();
@@ -709,8 +749,8 @@ void modelTablesHaveNoRepeats() {
         }
         if (slot.path == dome) {
             const sanctum::SceneLayout& room = sanctum::NavigationController::layoutFor(sanctum::SceneId::RelicRoom);
-            const float s = slot.size / 19.151F;  // Width mode: the widest side, 19.151 model units
-            const float top = slot.position.y + s * slot.scaleY * (1.998F + 0.2775F);
+            const float metresPerUnit = slot.size / 19.151F;  // Width mode: the widest side, 19.151 model units
+            const float top = slot.position.y + metresPerUnit * slot.scaleY * (1.998F + 0.2775F);
             expect(slot.ceilingFeature && top < room.height && top > room.height - 0.2F,
                    "the carved ceiling should sit just under the 9 m ceiling");
             expect(std::hypot(slot.position.x, slot.position.z) < 0.2F, "the carved ceiling should be centred over the altar");
@@ -729,22 +769,22 @@ void doomStalkerWorks() {
     const sanctum::SceneLayout& library = sanctum::NavigationController::layoutFor(sanctum::SceneId::Library);
     const auto& spawns = sanctum::libraryDoomSpawns();
     expect(spawns.size() >= 6 && spawns.size() <= 8, "Doom should have 6-8 spawn points");
-    for (const sanctum::DoomSpawn& s : spawns) {
-        expect(sanctum::horizontalDistance(library.spawnPosition, s.position) >= 6.0F,
+    for (const sanctum::DoomSpawn& spawn : spawns) {
+        expect(sanctum::horizontalDistance(library.spawnPosition, spawn.position) >= 6.0F,
                "every Doom spawn point should be at least 6 m from the player's spawn");
-        expect(s.position.y >= 0.0F && s.position.y < 0.2F, "every Doom spawn point should be on the floor");
-        expect(s.position.x > library.minX + 0.8F && s.position.x < library.maxX - 0.8F &&
-                   s.position.z > library.minZ + 0.8F && s.position.z < library.maxZ - 0.8F,
+        expect(spawn.position.y >= 0.0F && spawn.position.y < 0.2F, "every Doom spawn point should be on the floor");
+        expect(spawn.position.x > library.minX + 0.8F && spawn.position.x < library.maxX - 0.8F &&
+                   spawn.position.z > library.minZ + 0.8F && spawn.position.z < library.maxZ - 0.8F,
                "every Doom spawn point should be inside the hall");
         // Not inside (or touching) a pier, a column or the table: his body is about 0.5 m round.
-        for (const sanctum::BlockedCircle& c : library.blockedCircles) {
-            expect(std::hypot(s.position.x - c.center.x, s.position.z - c.center.z) > c.radius - 0.35F + 0.5F,
+        for (const sanctum::BlockedCircle& circle : library.blockedCircles) {
+            expect(std::hypot(spawn.position.x - circle.center.x, spawn.position.z - circle.center.z) > circle.radius - 0.35F + 0.5F,
                    "a Doom spawn point should be clear of the apse columns");
         }
-        for (const sanctum::BlockedBox& b : library.blockedBoxes) {
-            const float dx = std::max(std::abs(s.position.x - b.center.x) - (b.halfX - 0.35F), 0.0F);
-            const float dz = std::max(std::abs(s.position.z - b.center.z) - (b.halfZ - 0.35F), 0.0F);
-            expect(std::hypot(dx, dz) > 0.5F, "a Doom spawn point should be clear of the piers and the table");
+        for (const sanctum::BlockedBox& box : library.blockedBoxes) {
+            const float gapX = std::max(std::abs(spawn.position.x - box.center.x) - (box.halfX - 0.35F), 0.0F);
+            const float gapZ = std::max(std::abs(spawn.position.z - box.center.z) - (box.halfZ - 0.35F), 0.0F);
+            expect(std::hypot(gapX, gapZ) > 0.5F, "a Doom spawn point should be clear of the piers and the table");
         }
     }
 
@@ -804,10 +844,10 @@ void doomStalkerWorks() {
     for (int i = 0; i < 200; ++i) {
         doom.requestTeleport();
         doom.commitTeleport(player, lookWest);
-        const float d = sanctum::horizontalDistance(player, doom.position());
+        const float distance = sanctum::horizontalDistance(player, doom.position());
         expect(doom.present() && doom.spawnIndex() != last, "every teleport should go somewhere new");
-        expect(d >= config.teleportDistance, "he should never land within teleportDistance of the player");
-        if (d >= 5.0F && d <= 14.0F) ++preferred;
+        expect(distance >= config.teleportDistance, "he should never land within teleportDistance of the player");
+        if (distance >= 5.0F && distance <= 14.0F) ++preferred;
         ++visits[static_cast<std::size_t>(doom.spawnIndex())];
         const float facing = std::atan2(-(player.x - doom.position().x), -(player.z - doom.position().z));
         expect(std::abs(std::remainder(doom.yawRadians() - facing, 6.2831853F)) < 0.01F, "he should land facing the player");
@@ -832,9 +872,9 @@ void doomStalkerWorks() {
     doom.commitTeleport(player, lookUp);
     const sanctum::Vec3 eye{0.0F, 1.7F, -5.0F};
     const sanctum::Vec3 chest{doom.position().x, doom.position().y + 1.4F, doom.position().z};
-    const float len = std::sqrt((chest.x - eye.x) * (chest.x - eye.x) + (chest.y - eye.y) * (chest.y - eye.y) +
+    const float length = std::sqrt((chest.x - eye.x) * (chest.x - eye.x) + (chest.y - eye.y) * (chest.y - eye.y) +
                                 (chest.z - eye.z) * (chest.z - eye.z));
-    const sanctum::DoomView stare{eye, {(chest.x - eye.x) / len, (chest.y - eye.y) / len, (chest.z - eye.z) / len}};
+    const sanctum::DoomView stare{eye, {(chest.x - eye.x) / length, (chest.y - eye.y) / length, (chest.z - eye.z) / length}};
     wants = 0;
     for (int i = 0; i < 150; ++i) doom.update(1.0F / 60.0F, player, stare);
     expect(wants == 0, "staring at Doom should not trigger an early teleport");
@@ -932,25 +972,25 @@ void stormWorks() {
     storm.stop();
     thunder.clear();
     storm.strike(eye, east);
-    float t = 0.0F;
-    while (thunder.empty() && t < 3.0F) {
+    float elapsed = 0.0F;
+    while (thunder.empty() && elapsed < 3.0F) {
         storm.update(step);
-        t += step;
+        elapsed += step;
     }
-    expect(thunder.size() == 1 && thunder[0] >= 0.5F && thunder[0] <= 2.5F && std::abs(t - thunder[0]) < 0.02F,
+    expect(thunder.size() == 1 && thunder[0] >= 0.5F && thunder[0] <= 2.5F && std::abs(elapsed - thunder[0]) < 0.02F,
            "playThunder should be called 0.5-2.5 s after the flash, with that delay");
 
     // The bolt: behind a window in view, from the sky to the ground, a new shape each time.
-    const sanctum::StormWindow& w = sanctum::libraryStormWindows()[static_cast<std::size_t>(storm.windowIndex())];
-    expect(w.wall == sanctum::StormWall::East, "looking east, the bolt should be behind an east window");
+    const sanctum::StormWindow& window = sanctum::libraryStormWindows()[static_cast<std::size_t>(storm.windowIndex())];
+    expect(window.wall == sanctum::StormWall::East, "looking east, the bolt should be behind an east window");
     expect(storm.bolt().size() >= 64 + 2 * 8 && storm.bolt().size() <= 64 + 3 * 8,
            "6 levels of midpoint displacement plus 2-3 branches");
     float top = 0.0F;
     float bottom = 100.0F;
-    for (const sanctum::BoltSegment& s : storm.bolt()) {
-        expect(s.from.x > w.center.x + 0.5F && s.to.x > w.center.x + 0.5F, "the whole bolt should be outside the wall");
-        top = std::max(top, s.from.y);
-        bottom = std::min(bottom, s.to.y);
+    for (const sanctum::BoltSegment& segment : storm.bolt()) {
+        expect(segment.from.x > window.center.x + 0.5F && segment.to.x > window.center.x + 0.5F, "the whole bolt should be outside the wall");
+        top = std::max(top, segment.from.y);
+        bottom = std::min(bottom, segment.to.y);
     }
     expect(top > 12.0F && bottom < 0.1F, "the bolt should reach from the sky to the ground");
     const sanctum::Vec3 kink = storm.bolt().front().to;
@@ -972,6 +1012,8 @@ void stormWorks() {
            "he should move during the first flash");
 }
 
+// Checks the Library hall model's placement, its walk limits, the piers / columns / table as
+// obstacles, the book set resting on the table, and E reaching the book set.
 void libraryHallLayoutAndObstaclesWork() {
     const sanctum::SceneLayout& library = sanctum::NavigationController::layoutFor(sanctum::SceneId::Library);
 
@@ -1040,25 +1082,25 @@ void libraryHallLayoutAndObstaclesWork() {
                "the book set's base should be at the tabletop height (within 1 mm)");
         expect(books && close(books->yawDegrees, 20.0F) && close(books->size, sanctum::libraryBookSetHeight),
                "the book set should be turned 20 degrees and kept at real size (books about 0.25 m)");
-        const sanctum::Vec3 c = sanctum::libraryBookSetCenter();
+        const sanctum::Vec3 bookSetCenter = sanctum::libraryBookSetCenter();
         constexpr float halfOutlineX = 0.925F * 0.5F; // turned outline, measured from the vertices
         constexpr float halfOutlineZ = 0.722F * 0.5F;
-        expect(c.x - halfOutlineX >= box.center.x - sanctum::libraryTableHalfX &&
-                   c.x + halfOutlineX <= box.center.x + sanctum::libraryTableHalfX &&
-                   c.z - halfOutlineZ >= box.center.z - sanctum::libraryTableHalfZ &&
-                   c.z + halfOutlineZ <= box.center.z + sanctum::libraryTableHalfZ,
+        expect(bookSetCenter.x - halfOutlineX >= box.center.x - sanctum::libraryTableHalfX &&
+                   bookSetCenter.x + halfOutlineX <= box.center.x + sanctum::libraryTableHalfX &&
+                   bookSetCenter.z - halfOutlineZ >= box.center.z - sanctum::libraryTableHalfZ &&
+                   bookSetCenter.z + halfOutlineZ <= box.center.z + sanctum::libraryTableHalfZ,
                "the book set should sit fully on the tabletop without overhanging");
 
         // The book set is an interactable: 2.5 m, 40 degrees, and it runs its callback.
         bool used = false;
         const sanctum::Interactable book = sanctum::makeMagicBookSetInteractable([&used] { used = true; });
         expect(close(book.maxDist, 2.5F) && close(book.maxAngleDeg, 40.0F) &&
-                   close(book.position.x, c.x) && close(book.position.z, c.z),
+                   close(book.position.x, bookSetCenter.x) && close(book.position.z, bookSetCenter.z),
                "the book set interactable should be at the set with 2.5 m / 40 degree limits");
         sanctum::InteractableRegistry registry;
         registry.add(book);
         // Standing north of the table (outside its box), facing south (+Z: yaw pi) at the books.
-        const sanctum::Vec3 player{c.x, 0.0F, box.center.z - box.halfZ - 0.2F};
+        const sanctum::Vec3 player{bookSetCenter.x, 0.0F, box.center.z - box.halfZ - 0.2F};
         expect(registry.interact(player, 3.14159265F) && used, "E in front of the table should use the book set");
     }
 
@@ -1098,6 +1140,8 @@ void libraryHallLayoutAndObstaclesWork() {
     expect(!sanctum::layoutProblem(bad, "Bad").empty(), "a blocked box without size should be rejected");
 }
 
+// Checks turning with the arrow keys in all views, pitch only in perspective, no turning during
+// an interaction, and the third-person camera behind the player (Spec, Camera).
 void fixedViewTurningAndThirdPersonCameraWork() {
     // 1. ArrowLeft/ArrowRight turn in ALL views; Up/Down pitch only in Perspective;
     //    nothing turns while cameraOverride is active; WASD stays player-facing-relative.
@@ -1212,6 +1256,8 @@ void fixedViewTurningAndThirdPersonCameraWork() {
     }
 }
 
+// Checks right-drag mouse look: no turning without the button, turning in every view, and no
+// turning while an interaction camera is active.
 void mouseLookWorksAcrossViewsAndRespectsOverride() {
     sanctum::NavigationController nav;
     const float startYaw = nav.playerYawRadians();
@@ -1295,6 +1341,8 @@ void mouseLookWorksAcrossViewsAndRespectsOverride() {
            "scrolling out should clamp third-person distance at 5.0 m");
 }
 
+// Spec, View Buttons: the Perspective button toggles third person / first person, and the
+// player can always return to normal navigation (N key).
 void perspectiveToggleAndNavigationResetWork() {
     // Perspective starts third-person, and pressing the same view toggles to first-person.
     sanctum::NavigationController navigation;
@@ -1322,6 +1370,8 @@ void perspectiveToggleAndNavigationResetWork() {
            "navigation reset should clear the camera override");
 }
 
+// Spec, View Buttons: Top / Front / Side use an orthographic camera that frames the whole room,
+// and the four on-screen buttons can be clicked (using a fake canvas, RecordingCanvas).
 void fixedViewsFrameTheirSceneAndOverlayButtonsCanBeClicked() {
     // Fixed views use orthographic camera framing for the complete room.
     sanctum::NavigationController navigation;
@@ -1393,18 +1443,18 @@ void caveCeilingIsSafe() {
     bool inside = true;
     bool down = true;
     for (std::size_t i = 0; i < cave.ceilingVertexCount; ++i) {
-        const sanctum::Vec3 p = cave.vertices[i].position;
-        inside = inside && p.x >= room.minX - 1e-4F && p.x <= room.maxX + 1e-4F && p.z >= room.minZ - 1e-4F &&
-                 p.z <= room.maxZ + 1e-4F && p.y <= room.height + 0.06F;
+        const sanctum::Vec3 position = cave.vertices[i].position;
+        inside = inside && position.x >= room.minX - 1e-4F && position.x <= room.maxX + 1e-4F && position.z >= room.minZ - 1e-4F &&
+                 position.z <= room.maxZ + 1e-4F && position.y <= room.height + 0.06F;
         down = down && cave.vertices[i].normal.y < 0.0F;
-        const bool atWall = std::abs(p.x - room.minX) < 1e-3F || std::abs(p.x - room.maxX) < 1e-3F ||
-                            std::abs(p.z - room.minZ) < 1e-3F || std::abs(p.z - room.maxZ) < 1e-3F;
+        const bool atWall = std::abs(position.x - room.minX) < 1e-3F || std::abs(position.x - room.maxX) < 1e-3F ||
+                            std::abs(position.z - room.minZ) < 1e-3F || std::abs(position.z - room.maxZ) < 1e-3F;
         if (atWall) {
-            wallMin = std::min(wallMin, p.y);
-            wallMax = std::max(wallMax, p.y);
+            wallMin = std::min(wallMin, position.y);
+            wallMax = std::max(wallMax, position.y);
         }
         // Over the rotunda (r <= 5.75, top at 6.0 m) the rock stays at least 1 m above it.
-        if (std::hypot(p.x, p.z) <= 5.8F) expect(p.y >= 7.0F, "the cave rock should stay well above the rotunda");
+        if (std::hypot(position.x, position.z) <= 5.8F) expect(position.y >= 7.0F, "the cave rock should stay well above the rotunda");
     }
     expect(inside, "the cave grid should stay inside the walls and under the 9 m wall tops");
     expect(down, "the cave's normals should point down into the room");
@@ -1414,21 +1464,22 @@ void caveCeilingIsSafe() {
     expect(cave.lowestCeiling > 6.5F, "the cave ceiling should never come near head height");
     // Around the carved panel: hidden above it, a lip just inside its cut edge (lower than most
     // of that edge), then the funnel up to the vault.
-    const sanctum::Vec3 c = sanctum::relicCeilingCenter();
-    expect(sanctum::caveCeilingHeight(spec, c.x, c.z) > room.height, "the rock should stay above the panel's middle");
-    const float lip = sanctum::caveCeilingHeight(spec, c.x + spec.panelHalf - spec.lipInset + 0.05F, c.z);
+    const sanctum::Vec3 ceilingCenter = sanctum::relicCeilingCenter();
+    expect(sanctum::caveCeilingHeight(spec, ceilingCenter.x, ceilingCenter.z) > room.height, "the rock should stay above the panel's middle");
+    const float lip = sanctum::caveCeilingHeight(spec, ceilingCenter.x + spec.panelHalf - spec.lipInset + 0.05F, ceilingCenter.z);
     expect(lip < 8.0F && lip > 7.4F, "the rock should come down over the panel's cut edge");
     // Stalactites: 0.3-1.2 m long, tips at least 2.6 m up, none over the walk area's middle.
     expect(cave.lowestTip >= 2.6F, "every stalactite tip should be at least 2.6 m above the floor");
-    for (const sanctum::Stalactite& s : sanctum::relicStalactites()) {
-        expect(s.length >= 0.3F && s.length <= 1.2F, "stalactites should be 0.3-1.2 m long");
-        expect(std::abs(s.x) >= 9.3F || std::abs(s.z) >= 13.0F, "stalactites should hang along the walls, off the routes");
-        expect(s.x - s.radius > room.minX && s.x + s.radius < room.maxX && s.z - s.radius > room.minZ &&
-                   s.z + s.radius < room.maxZ,
+    for (const sanctum::Stalactite& stalactite : sanctum::relicStalactites()) {
+        expect(stalactite.length >= 0.3F && stalactite.length <= 1.2F, "stalactites should be 0.3-1.2 m long");
+        expect(std::abs(stalactite.x) >= 9.3F || std::abs(stalactite.z) >= 13.0F, "stalactites should hang along the walls, off the routes");
+        expect(stalactite.x - stalactite.radius > room.minX && stalactite.x + stalactite.radius < room.maxX && stalactite.z - stalactite.radius > room.minZ &&
+                   stalactite.z + stalactite.radius < room.maxZ,
                "stalactites should not poke through the walls");
     }
 }
 
+// Runs every test once and reports the result (exit code 0 = all passed). ctest runs this.
 int main() {
     // Keep tests small and independent; report every failure in one run.
     movementIsTimeBasedAndAvailableInFixedViews();

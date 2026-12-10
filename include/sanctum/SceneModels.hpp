@@ -1,3 +1,9 @@
+// SceneModels.hpp
+// Which imported models make up each scene and where they are placed (the model tables), plus
+// the measured sizes and positions of props that the lighting, interactions and tests also
+// need. Implemented in SceneModels.cpp; read by NavigationDemoGL.cpp, CaveCeiling.cpp and the
+// tests. Plain data, no OpenGL.
+//
 #pragma once
 
 #include "sanctum/Interactable.hpp"
@@ -17,6 +23,8 @@ enum class SizeMode {
 };
 
 // One entry in a scene's model table: a downloaded model under assets/ and where it goes.
+// (Spec, Scenes: each model is placed by its own model matrix; the demo builds that matrix from
+// position, yawDegrees and size.)
 struct ModelSlot {
     std::string name;
     std::string path;          // Relative to assets/.
@@ -34,11 +42,12 @@ struct ModelSlot {
     float scaleY{1.0F};        // Extra vertical scale (Width mode).
 };
 
+// The model tables of the two scenes.
 [[nodiscard]] const std::vector<ModelSlot>& relicRoomModels();
 [[nodiscard]] const std::vector<ModelSlot>& libraryModels();
 
-// The player character (Doctor Strange, rigged glTF, drawn in its rest A-pose without
-// skinning). It is not a scene model: it is in neither table above and follows the player in
+// The player character (Doctor Strange, rigged glTF; NavigationDemoGL.cpp loads it with its
+// skeleton and PlayerRig animates the walk on the GPU). It is not a scene model: it is in neither table above and follows the player in
 // every scene. In its rest pose it faces +X, so it is turned by playerModelYawOffsetDegrees
 // to face -Z (the player's forward at yaw 0).
 inline constexpr const char* playerModelPath = "models/doctor_strangetexturedrigged/scene.gltf";
@@ -96,6 +105,8 @@ constexpr float libraryChandelierVaultY = 10.01F;
 // 0.0218 m towards -Z of that point, so the point is shifted back by the same amount.
 [[nodiscard]] Vec3 libraryBookSetPosition();
 // The book set on the reading table (2.5 m, 40 degrees; onInteract is supplied by the caller).
+// These three make...Interactable() helpers are only used by the tests; the demo's E targets use
+// the per-object ranges and angles in InteractionConfig.hpp.
 [[nodiscard]] Interactable makeMagicBookSetInteractable(std::function<void()> onInteract);
 
 // The open spellbook on its stone block (onInteract is supplied by the caller).

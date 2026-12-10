@@ -10,6 +10,13 @@
 // should look on screen (sRGB, 0..1, like the 0-255 srgb() colours in the demo) and converted
 // to linear with displayToLinear() before lighting; intensities and ambient are linear.
 
+// How it connects: the lighting shader in NavigationDemoGL.cpp receives these values as uniforms
+// every frame (ambient, fog, the moon as the directional light, the candles and torch as point
+// lights, the reading-table spotlight). Horror mode multiplies them down and makes them flicker;
+// the E interactions with the torch and the table candle animate them.
+// Spec, Lighting: at least three light sources of different types (directional = moon,
+// point = candles / torch, spot = the reading-table spotlight), lit in the team's own shaders,
+// with colour / intensity changing automatically (flicker, pulse) and by key (L: candle colour).
 #include "sanctum/NavigationController.hpp"
 #include "sanctum/SceneModels.hpp"
 
@@ -21,8 +28,9 @@
 namespace sanctum {
 
 // sRGB display colour -> linear (gamma 2.2, matching the demo's srgb() helper and output).
-inline glm::vec3 displayToLinear(glm::vec3 c) { return glm::pow(glm::max(c, glm::vec3(0.0F)), glm::vec3(2.2F)); }
+inline glm::vec3 displayToLinear(glm::vec3 displayColor) { return glm::pow(glm::max(displayColor, glm::vec3(0.0F)), glm::vec3(2.2F)); }
 
+// How a point or spot light fades with distance d (see the formula above).
 struct LightAttenuation {
     float constant{1.0F};
     float linear{0.09F};
@@ -42,8 +50,10 @@ struct CandleLight {
     float flickerFast{0.1F};
     bool enabled{true};
 
-    [[nodiscard]] float flicker(float t) const {
-        return 1.0F + flickerSlow * std::sin(13.0F * t + seed) + flickerFast * std::sin(29.0F * t + 2.0F * seed);
+    // Called every frame by the demo with the elapsed time; two sine waves of different speeds give an
+    // irregular, natural-looking flicker. `seed` shifts each candle so they do not flicker in step.
+    [[nodiscard]] float flicker(float timeSeconds) const {
+        return 1.0F + flickerSlow * std::sin(13.0F * timeSeconds + seed) + flickerFast * std::sin(29.0F * timeSeconds + 2.0F * seed);
     }
 };
 
@@ -91,9 +101,10 @@ struct EntranceLight {
     float mistAlpha{0.15F};
     bool enabled{true};
 
-    [[nodiscard]] float pulse(float t) const { return pulseBase + pulseAmount * std::sin(pulseSpeed * t); }
+    [[nodiscard]] float pulse(float timeSeconds) const { return pulseBase + pulseAmount * std::sin(pulseSpeed * timeSeconds); }
 };
 
+// All of the Library's lights together.
 struct LibraryLighting {
     glm::vec3 ambient{0.008F, 0.008F, 0.008F};
     glm::vec3 fogColor{0.012F, 0.012F, 0.014F};
@@ -111,14 +122,14 @@ constexpr float sz = libraryHallScaleZ;
 // Candle on the reading table, at its +X end beside the book set: the candle stands on the
 // tabletop and its light sits 0.35 m above the top (just above the flame).
 inline glm::vec3 tableCandleBase() {
-    const Vec3 b = libraryTableCandleBase();
-    return {b.x, b.y, b.z};
+    const Vec3 base = libraryTableCandleBase();
+    return {base.x, base.y, base.z};
 }
 inline glm::vec3 deskCandle() { return tableCandleBase() + glm::vec3(0.0F, 0.35F, 0.0F); }
 // Middle of the book set on the table (spotlight target).
 inline glm::vec3 bookSetCenter() {
-    const Vec3 c = libraryBookSetCenter();
-    return {c.x, c.y + 0.1F, c.z};
+    const Vec3 center = libraryBookSetCenter();
+    return {center.x, center.y + 0.1F, center.z};
 }
 // Floor candelabra beside the west apse column (inside the column's blocked clearance).
 inline glm::vec3 candelabraBase() { return {-1.072F * s + 0.15F, 0.0F, 1.033F * sz - 0.62F}; }
@@ -127,8 +138,8 @@ constexpr float candelabraHeight = 1.75F;
 // holds the wall torch model instead (libraryTorchBase() / libraryTorchFlame()).
 inline glm::vec3 entranceSconce() { return {1.262F * s - 0.085F * s - 0.12F, 2.05F, -1.721F * sz}; }
 inline glm::vec3 torchFlame() {
-    const Vec3 f = libraryTorchFlame();
-    return {f.x, f.y, f.z};
+    const Vec3 flame = libraryTorchFlame();
+    return {flame.x, flame.y, flame.z};
 }
 // East door: the door leaves sit at model x = 2.19..2.22, z = -1.704..-1.222, up to y = 0.785
 // (model units over the bounding-box floor; the model stands 0.0075 units low).
@@ -143,31 +154,32 @@ inline float eastWallX() { return 1.710F * s; }
 } // namespace library_props
 
 // The default (very dark, horror-like) Library lighting.
+// Called once to initialise gLibraryLighting (and the saved copy horror mode restores from).
 inline LibraryLighting makeLibraryLighting() {
-    namespace p = library_props;
-    LibraryLighting l;
+    namespace props = library_props;
+    LibraryLighting lighting;
 
     // Candles: reading table (y = table top + 0.35), candelabra, entrance sconce, wall torch.
-    l.candles[0].position = p::deskCandle();
-    l.candles[0].intensity = 2.6F;
-    l.candles[0].seed = 0.0F;
-    l.candles[1].position = p::candelabraBase() + glm::vec3(0.0F, p::candelabraHeight + 0.12F, 0.0F);
-    l.candles[1].intensity = 3.4F; // three flames
-    l.candles[1].seed = 2.1F;
-    l.candles[2].position = p::entranceSconce() + glm::vec3(-0.12F, 0.2F, 0.0F);
-    l.candles[2].intensity = 2.6F;
-    l.candles[2].seed = 4.3F;
-    l.candles[3].position = p::torchFlame();
-    l.candles[3].intensity = 2.6F;
-    l.candles[3].seed = 5.7F;
+    lighting.candles[0].position = props::deskCandle();
+    lighting.candles[0].intensity = 2.6F;
+    lighting.candles[0].seed = 0.0F;
+    lighting.candles[1].position = props::candelabraBase() + glm::vec3(0.0F, props::candelabraHeight + 0.12F, 0.0F);
+    lighting.candles[1].intensity = 3.4F; // three flames
+    lighting.candles[1].seed = 2.1F;
+    lighting.candles[2].position = props::entranceSconce() + glm::vec3(-0.12F, 0.2F, 0.0F);
+    lighting.candles[2].intensity = 2.6F;
+    lighting.candles[2].seed = 4.3F;
+    lighting.candles[3].position = props::torchFlame();
+    lighting.candles[3].intensity = 2.6F;
+    lighting.candles[3].seed = 5.7F;
 
     // Spotlight from high above, down onto the magic book set on the reading table.
-    l.spot.target = p::bookSetCenter();
-    l.spot.position = l.spot.target + glm::vec3(0.4F, 4.6F, 0.9F);
+    lighting.spot.target = props::bookSetCenter();
+    lighting.spot.position = lighting.spot.target + glm::vec3(0.4F, 4.6F, 0.9F);
 
     // Green light just inside the entrance, at head height, slightly into the room.
-    l.entranceLight.position = {p::eastWallX() - 0.4F, 2.2F, p::doorCenterZ()};
-    return l;
+    lighting.entranceLight.position = {props::eastWallX() - 0.4F, 2.2F, props::doorCenterZ()};
+    return lighting;
 }
 
 } // namespace sanctum

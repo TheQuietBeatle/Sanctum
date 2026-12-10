@@ -1,3 +1,10 @@
+// NavigationController.hpp
+// The core of the "engine" that the rest of the project builds on: the shared Vec3 type, the
+// scene ids, the view modes, the abstract keys, each scene's layout (walls, walk limits,
+// obstacles, spawn), and the NavigationController class that moves the player and produces
+// every camera. It has no OpenGL or GLFW code, so the headless tests can drive it directly.
+// Almost every other file includes it. Implemented in NavigationController.cpp.
+//
 #pragma once
 
 #include <array>
@@ -69,6 +76,8 @@ struct BlockedBox {
     float halfZ{};
 };
 
+// Everything NavigationController needs to know about one scene: its size, where the player may
+// walk, its obstacles, and where the player starts. Built in NavigationController.cpp.
 struct SceneLayout {
     Vec3 center; // World-space point the fixed cameras look toward.
     float minX{}; // Left room extent in world space (used for fixed-camera framing).
@@ -130,6 +139,8 @@ void validateLayout(const SceneLayout& layout, const std::string& sceneName);
 // warning once instead of tripping MSVC's Debug assertion.
 [[nodiscard]] float safeClamp(float value, float low, float high);
 
+// One camera, as the renderer needs it: where it is, what it looks at, which way is up, and its
+// projection (perspective field of view, or orthographic size for the fixed views).
 struct CameraFrame {
     Vec3 eye; // Camera position in world space.
     Vec3 target; // Point the camera looks toward.
@@ -147,6 +158,7 @@ struct RoomCutaway {
     bool hideRightWall{}; // +X wall
 };
 
+// Movement and look speeds (the demo uses these defaults).
 struct NavigationConfig {
     float moveSpeed{3.0F}; // World units traveled per second while moving.
     float turnSpeedRadiansPerSecond{1.8F}; // Horizontal look speed.
@@ -154,6 +166,7 @@ struct NavigationConfig {
     float mouseSensitivityRadiansPerPixel{0.0025F}; // Mouse look sensitivity.
 };
 
+// Owned by NavigationDemoGL.cpp (the global `navigation`) and created by the tests.
 class NavigationController {
 public:
     // Starts in the Library, centered in the room, using third-person Perspective.

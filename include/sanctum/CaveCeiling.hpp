@@ -1,3 +1,7 @@
+// CaveCeiling.hpp
+// Declarations for the Relic Room's procedurally generated rock ceiling (see CaveCeiling.cpp).
+// Used by NavigationDemoGL.cpp (builds and uploads the mesh) and by the headless tests.
+//
 #pragma once
 
 #include "sanctum/NavigationController.hpp"
@@ -49,12 +53,14 @@ struct Stalactite {
     float radius{};
 };
 
+// One vertex of the ceiling mesh: position, normal and texture coordinates (u, v).
 struct CaveVertex {
     Vec3 position;
     Vec3 normal;   // smooth, pointing out of the rock (down / into the room)
     float u{}, v{};
 };
 
+// The finished mesh, ready to upload to the GPU.
 struct CaveMesh {
     std::vector<CaveVertex> vertices;
     std::vector<unsigned> indices;      // triangles, front faces seen from the room
@@ -63,6 +69,7 @@ struct CaveMesh {
     float lowestTip{};                  // lowest stalactite tip
 };
 
+// Height of the rock above floor point (x, z), and the mesh builder.
 [[nodiscard]] float caveCeilingHeight(const CaveCeilingSpec& spec, float x, float z);
 [[nodiscard]] CaveMesh buildCaveCeiling(const CaveCeilingSpec& spec, const std::vector<Stalactite>& stalactites);
 

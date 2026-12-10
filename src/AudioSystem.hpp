@@ -1,3 +1,8 @@
+// AudioSystem.hpp
+// Declares AudioSystem: Doctor Doom's 3D voice lines, the ticking clock, and the gameplay
+// sound effects (footsteps, E interaction, scene switch, boundary bump). NavigationDemoGL.cpp
+// owns one instance (gAudioSystem). The implementation is in AudioSystem.cpp.
+//
 #pragma once
 
 #include "sanctum/NavigationController.hpp"
@@ -8,6 +13,8 @@
 
 namespace sanctum {
 
+// Volumes (0..1) of the gameplay sound effects; NavigationDemoGL.cpp keeps one copy
+// (gAudioSfxConfig) and passes these values to the play...() functions below.
 struct AudioSfxConfig {
     float footstepsVolume{0.35F};
     float interactVolume{0.55F};
@@ -40,7 +47,9 @@ public:
     void update(float deltaSeconds, Vec3 listenerPos, Vec3 listenerForward,
                 Vec3 doomVoicePos, bool doomPresent, float voiceVolume, float clockVolume);
 
+    // Footsteps loop on while walking, off when standing (called every frame).
     void setWalking(bool walking, float volume = 0.35F);
+    // One-shot effects: E interaction, scene switch, walking into a boundary.
     void playInteract(float volume = 0.55F);
     void playSceneSwitch(float volume = 0.55F);
     void playBoundaryHit(float volume = 0.45F);
@@ -58,6 +67,7 @@ public:
     // smoothly over that duration; when `fadeSeconds <= 0`, stops all Doom audio immediately.
     void stopDoomAudio(float fadeSeconds);
 
+    // How many voice lines loaded, and whether the clock loaded.
     [[nodiscard]] std::size_t quoteCount() const;
     [[nodiscard]] bool hasClock() const;
 

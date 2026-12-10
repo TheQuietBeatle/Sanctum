@@ -7,11 +7,19 @@
 // frame, so horror mode can dim, recolour or strobe anything here at run time.
 //
 // Mood: as dark as the Library. Near-black ambient and fog that swallows the far walls; pale
-// moonlight in strips through the east clerestory windows; four short-range flickering candles,
+// moonlight in strips through the east clerestory windows; seven short-range flickering candles,
 // each lighting one feature; a narrow spotlight that makes the central altar the brightest
 // spot in the room; a faint warm uplight from the altar so the carved ceiling is just readable;
 // the four location pictures glow faintly, like windows to other places.
 
+// How it connects: the demo's lighting shader receives these values as uniforms every frame
+// while the Relic Room is shown. Horror mode dims and flickers them; the altar and frame E
+// interactions animate the spotlight and the picture glow.
+// Spec, Lighting: directional = the moon, point = the candles (and the uplight), spot = the narrow
+// altar spotlight; all three types in this scene too.
+// NOTE: the "Mood" text above speaks of moonlight through the east clerestory windows, while
+// RelicMoonLight below describes an overhead opening in the cave ceiling; one of the two
+// descriptions is out of date.
 #include "LibraryLighting.hpp"
 
 #include <glm/glm.hpp>
@@ -26,6 +34,7 @@ struct RelicMoonLight {
     glm::vec3 color{0.45F, 0.55F, 0.9F};
     float intensity{0.42F};
     glm::vec3 towardsLight{0.22F, 1.0F, 0.14F};
+    // (Named "X" like the Library's MoonLight field, but here it holds a height on the y axis.)
     float windowPlaneX{8.2F};                   // ceiling plane height (y = 8.2 m)
     std::array<float, 4> windowCentersZ{-10.5F, -3.5F, 3.5F, 10.5F};
     float windowCenterY{7.0F};
@@ -43,6 +52,7 @@ struct LampLight {
     bool enabled{true};
 };
 
+// All of the Relic Room's lights together.
 struct RelicRoomLighting {
     glm::vec3 ambient{0.008F, 0.008F, 0.008F};
     glm::vec3 fogColor{0.012F, 0.012F, 0.014F};
@@ -81,51 +91,55 @@ inline glm::vec3 altarTop() { return {0.0F, relicAltarHeight, 0.0F}; }
 } // namespace relic_props
 
 // The default (dark, horror-like) Relic Room lighting.
+// Called once to initialise gRelicRoomLighting (and the saved copy horror mode restores from).
 inline RelicRoomLighting makeRelicRoomLighting() {
-    namespace p = relic_props;
-    RelicRoomLighting l;
+    namespace props = relic_props;
+    RelicRoomLighting lighting;
 
     // Flames sit 0.05 m above each candle; the light is 0.1 m above the flame.
-    const glm::vec3 flame{0.0F, p::candleHeight + 0.15F, 0.0F};
-    const glm::vec3 onStand{0.0F, p::standHeight, 0.0F};
-    l.candles[0].position = p::nicheCandleBase() + onStand + flame;
-    l.candles[0].intensity = 2.2F;
-    l.candles[0].seed = 0.0F;
-    l.candles[1].position = p::altarStandBase() + onStand + flame;
-    l.candles[1].intensity = 2.6F;
-    l.candles[1].seed = 1.7F;
-    l.candles[2].position = p::pictureStandBase() + onStand + flame;
-    l.candles[2].intensity = 2.6F;
-    l.candles[2].seed = 3.9F;
-    l.candles[3].position = p::spellbookStandBase() + onStand + flame;
-    l.candles[3].intensity = 2.6F;
-    l.candles[3].seed = 5.3F;
-    l.candles[4].position = p::altarStandNW() + onStand + flame;
-    l.candles[4].intensity = 2.2F;
-    l.candles[4].seed = 0.8F;
-    l.candles[5].position = p::altarStandNE() + onStand + flame;
-    l.candles[5].intensity = 2.2F;
-    l.candles[5].seed = 2.7F;
-    l.candles[6].position = p::altarStandSW() + onStand + flame;
-    l.candles[6].intensity = 2.2F;
-    l.candles[6].seed = 4.5F;
-    for (CandleLight& c : l.candles) {
-        c.color = {1.0F, 0.55F, 0.2F};
-        c.attenuation = {1.0F, 0.7F, 1.8F};
+    const glm::vec3 flame{0.0F, props::candleHeight + 0.15F, 0.0F};
+    const glm::vec3 onStand{0.0F, props::standHeight, 0.0F};
+    lighting.candles[0].position = props::nicheCandleBase() + onStand + flame;
+    lighting.candles[0].intensity = 2.2F;
+    lighting.candles[0].seed = 0.0F;
+    lighting.candles[1].position = props::altarStandBase() + onStand + flame;
+    lighting.candles[1].intensity = 2.6F;
+    lighting.candles[1].seed = 1.7F;
+    lighting.candles[2].position = props::pictureStandBase() + onStand + flame;
+    lighting.candles[2].intensity = 2.6F;
+    lighting.candles[2].seed = 3.9F;
+    lighting.candles[3].position = props::spellbookStandBase() + onStand + flame;
+    lighting.candles[3].intensity = 2.6F;
+    lighting.candles[3].seed = 5.3F;
+    lighting.candles[4].position = props::altarStandNW() + onStand + flame;
+    lighting.candles[4].intensity = 2.2F;
+    lighting.candles[4].seed = 0.8F;
+    lighting.candles[5].position = props::altarStandNE() + onStand + flame;
+    lighting.candles[5].intensity = 2.2F;
+    lighting.candles[5].seed = 2.7F;
+    lighting.candles[6].position = props::altarStandSW() + onStand + flame;
+    lighting.candles[6].intensity = 2.2F;
+    lighting.candles[6].seed = 4.5F;
+    for (CandleLight& candle : lighting.candles) {
+        candle.color = {1.0F, 0.55F, 0.2F};
+        candle.attenuation = {1.0F, 0.7F, 1.8F};
     }
 
     // Narrow spotlight from high above (just under the carved ceiling), straight down onto
     // the altar.
-    l.spot.target = p::altarTop();
-    l.spot.position = p::altarTop() + glm::vec3(0.0F, 7.0F, 0.0F);
-    l.spot.color = {1.0F, 0.92F, 0.8F};
-    l.spot.intensity = 3.0F;
-    l.spot.innerDegrees = 12.0F;
-    l.spot.outerDegrees = 18.0F;
-    l.spot.attenuation = {1.0F, 0.0F, 0.02F};
+    lighting.spot.target = props::altarTop();
+    lighting.spot.position = props::altarTop() + glm::vec3(0.0F, 7.0F, 0.0F);
+    lighting.spot.color = {1.0F, 0.92F, 0.8F};
+    lighting.spot.intensity = 3.0F;
+    // NOTE: the demo's per-frame lighting update overwrites innerDegrees / outerDegrees every frame
+    // (10 +- 1.5 and 16 +- 1.8 degrees, a slow pulse), so these two values only matter during the
+    // altar interaction, which blends the cone from them (updateRoomEffects in the demo).
+    lighting.spot.innerDegrees = 12.0F;
+    lighting.spot.outerDegrees = 18.0F;
+    lighting.spot.attenuation = {1.0F, 0.0F, 0.02F};
 
-    l.uplight.position = p::altarTop() + glm::vec3(0.0F, 0.25F, 0.0F);
-    return l;
+    lighting.uplight.position = props::altarTop() + glm::vec3(0.0F, 0.25F, 0.0F);
+    return lighting;
 }
 
 } // namespace sanctum

@@ -1,3 +1,9 @@
+// StormSystem.hpp
+// The Library's green lightning storm: its settings (StormConfig), the windows a bolt can be
+// seen through, and the StormSystem class that times the strikes and builds each bolt.
+// Logic only (no OpenGL), implemented in StormSystem.cpp; NavigationDemoGL.cpp owns one
+// instance (gStorm), draws its effects and plays its thunder.
+//
 #pragma once
 
 #include "sanctum/NavigationController.hpp"
@@ -77,6 +83,7 @@ struct StormConfig {
 // A glazed opening of the Library that looks outside (measured on the hall model's glass).
 // `wall` groups the openings that share one lightning-light mask.
 enum class StormWall { East, West, South, North };
+// One window: its centre, the direction pointing out of the building, and its half size.
 struct StormWindow {
     StormWall wall;
     Vec3 center;
