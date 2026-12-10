@@ -1,3 +1,7 @@
+// RoomBuilder.hpp
+// Code-built room geometry (see RoomBuilder.cpp). Used by NavigationDemoGL.cpp to build the
+// Relic Room's rock backing walls, rims, picture arches and cave ceiling as GPU meshes.
+//
 #pragma once
 
 #include <glad/gl.h>
@@ -15,6 +19,8 @@ namespace sanctum {
 // material, and inside each material per cutaway part, so the shell uploads as one mesh
 // per material and the Top/Front/Side views can still hide the ceiling and near walls.
 
+// Which texture set a surface uses, and which cutaway part it belongs to (the fixed views hide
+// the Ceiling in Top, the FrontWall in Front and the RightWall in Side).
 enum class RoomMaterial { Stone, Sky, Rock, Count };
 enum class ShellPart { Always, Ceiling, FrontWall, RightWall, Count };
 
@@ -31,6 +37,7 @@ struct WallSpec {
 
 // An arch-topped hole in a wall: a rectangle from `sill` up to the spring line, then a
 // semicircle of radius width / 2. Niches are `depth` m deep; windows go through the wall.
+// (The demo currently passes no openings; the stone arches are made with addArch().)
 struct Opening {
     float center{};    // Position along the wall, metres from WallSpec::start.
     float width{};
