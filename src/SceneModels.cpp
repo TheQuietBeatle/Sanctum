@@ -1,3 +1,12 @@
+// SceneModels.cpp
+// The two scenes' model tables (which imported model goes where, how big, turned how far) and
+// the measured positions of the props that other code needs (torch flame, chandelier flame,
+// book set, window, ...). See SceneModels.hpp.
+// NavigationDemoGL.cpp loads every table entry with loadModel() and builds each one's model
+// matrix from these values; the lighting files use the flame positions for the point lights.
+//
+// Spec, Scenes: each scene is built from imported 3D models, each placed with its own model
+// matrix (its position, yaw and size come from these tables).
 #include "sanctum/SceneModels.hpp"
 
 #include <algorithm>
@@ -13,6 +22,9 @@ constexpr float frameX = 10.8F;
 
 } // namespace
 
+// The Relic Room's imported models (7 in this table; the cave wall scan, drawn on all four walls,
+// is loaded separately, see relicCaveWallModelPath). A function-local static, so the table is
+// built once, on first use.
 const std::vector<ModelSlot>& relicRoomModels() {
     // name, path, position, yaw (deg), size (m), mode, glow, spin (deg/s)
     static const std::vector<ModelSlot> slots{
@@ -48,6 +60,7 @@ const std::vector<ModelSlot>& relicRoomModels() {
     return slots;
 }
 
+// The Library's imported models (7 in this table; Doom is loaded separately as the stalker).
 const std::vector<ModelSlot>& libraryModels() {
     // name, path, position, yaw (deg), size (m), mode, glow, spin (deg/s), placed, room shell
     static const std::vector<ModelSlot> slots{
@@ -85,6 +98,7 @@ const std::vector<ModelSlot>& libraryModels() {
     return slots;
 }
 
+// Where the carved wooden ceiling panel is centred (used by its table entry and by CaveCeiling).
 Vec3 relicCeilingCenter() {
     // Width mode centres the model's bounding box on this point. Measured from the scan
     // (horizontal scale 0.85, vertical scale relicCeilingScaleY = 0.50): its highest point is
@@ -95,17 +109,20 @@ Vec3 relicCeilingCenter() {
     return {0.059F, 8.00F, 0.113F};
 }
 
+// Base point of the medieval window model.
 Vec3 libraryWindowBase() {
     // East wall at gallery level: its inner face is at x = 8.66 (measured on the hall model,
     // y 5.1-9.3). The window (0.22 m deep at this size) stands just in front of it.
     return {libraryWindowWallX - 0.13F, libraryWindowSill, libraryWindowZ};
 }
 
+// Base point of the candle on the reading table.
 Vec3 libraryTableCandleBase() {
     // At the +X end of the reading table beside the magic book set (tabletop at libraryTableHeight).
     return {0.62F, libraryTableHeight, libraryDeskZ() + 0.18F};
 }
 
+// Base point of the wall torch model on the west middle pier.
 Vec3 libraryTorchBase() {
     // Measured: the plate (model z = 0) is 0.264 model units behind the bounding box centre,
     // i.e. 0.148 m at this size, and the pier's east face is at x = -6.344 (model -1.220).
@@ -114,26 +131,30 @@ Vec3 libraryTorchBase() {
     return {pierFaceX + 0.148F, 1.5F, -0.656F * libraryHallScaleZ};
 }
 
+// Where the torch's flame is: the position of its flickering point light.
 Vec3 libraryTorchFlame() {
     // The model point (0, 0.80, 0.45) above the cup: 0.626 m over the box bottom, 0.107 m out
     // from the box centre.
-    const Vec3 b = libraryTorchBase();
-    return {b.x + 0.107F, b.y + 0.626F, b.z};
+    const Vec3 torchBase = libraryTorchBase();
+    return {torchBase.x + 0.107F, torchBase.y + 0.626F, torchBase.z};
 }
 
+// Centre point of the chandelier model (Width mode centres the bounding box on it).
+// metresPerUnit converts the model's units to metres at the chosen width.
 Vec3 libraryChandelierCenter() {
     // Width mode centres the bounding box (size 1073.71 x 2135.10 x 934.66). At width 1.20 m,
     // half height is 1.193 m; placing the centre at y = 4.99 m puts the bottom at 3.80 m.
-    constexpr float s = libraryChandelierWidth / 1073.7099F;
-    constexpr float halfHeight = 0.5F * 2135.1049F * s;
+    constexpr float metresPerUnit = libraryChandelierWidth / 1073.7099F;
+    constexpr float halfHeight = 0.5F * 2135.1049F * metresPerUnit;
     return {0.0F, libraryChandelierBottomY + halfHeight, libraryDeskZ()};
 }
 
+// Where the chandelier's candle ring is: the position of its point light.
 Vec3 libraryChandelierFlame() {
-    // The model's flame ring sits at model y = 590 (box midpoint is y = 1176.17).
-    constexpr float s = libraryChandelierWidth / 1073.7099F;
-    const Vec3 c = libraryChandelierCenter();
-    return {c.x, c.y + (590.0F - 1176.1715F) * s, c.z};
+    // The model'metresPerUnit flame ring sits at model y = 590 (box midpoint is y = 1176.17).
+    constexpr float metresPerUnit = libraryChandelierWidth / 1073.7099F;
+    const Vec3 center = libraryChandelierCenter();
+    return {center.x, center.y + (590.0F - 1176.1715F) * metresPerUnit, center.z};
 }
 
 Vec3 libraryBookSetCenter() {
@@ -142,14 +163,17 @@ Vec3 libraryBookSetCenter() {
     return {-0.15F, libraryTableHeight, libraryDeskZ()};
 }
 
+// The book set's model position: the footprint centre shifted by the measured offset (see .hpp).
 Vec3 libraryBookSetPosition() {
-    const Vec3 c = libraryBookSetCenter();
-    return {c.x + 0.0251F, c.y, c.z + 0.0218F};
+    const Vec3 center = libraryBookSetCenter();
+    return {center.x + 0.0251F, center.y, center.z + 0.0218F};
 }
 
+// Interactable descriptions with a fixed 2.5 m range and 40 degree angle. Only the tests use these
+// three; the demo builds its E targets from InteractionConfig (one range / angle per object).
 Interactable makeMagicBookSetInteractable(std::function<void()> onInteract) {
-    const Vec3 c = libraryBookSetCenter();
-    return {"Magic book set", {c.x, c.y + 0.12F, c.z}, 2.5F, 40.0F, std::move(onInteract)};
+    const Vec3 center = libraryBookSetCenter();
+    return {"Magic book set", {center.x, center.y + 0.12F, center.z}, 2.5F, 40.0F, std::move(onInteract)};
 }
 
 Interactable makeSpellbookInteractable(std::function<void()> onInteract) {
@@ -157,10 +181,12 @@ Interactable makeSpellbookInteractable(std::function<void()> onInteract) {
 }
 
 Interactable makeRelicChestInteractable(std::function<void()> onInteract) {
-    const Vec3 p = relicChestPosition();
-    return {"Treasure chest", {p.x, p.y + 0.35F, p.z}, 2.5F, 40.0F, std::move(onInteract)};
+    const Vec3 chestPosition = relicChestPosition();
+    return {"Treasure chest", {chestPosition.x, chestPosition.y + 0.35F, chestPosition.z}, 2.5F, 40.0F, std::move(onInteract)};
 }
 
+// Called by the demo when it builds the Relic Room picture panels (and by the tests).
+// A missing folder or unreadable entry is skipped, never an error.
 std::vector<std::filesystem::path> listPortalImages(const std::filesystem::path& folder) {
     auto lower = [](std::string text) {
         std::transform(text.begin(), text.end(), text.begin(),
@@ -168,21 +194,24 @@ std::vector<std::filesystem::path> listPortalImages(const std::filesystem::path&
         return text;
     };
     std::vector<std::filesystem::path> images;
-    std::error_code ec;
-    if (!std::filesystem::is_directory(folder, ec)) return images;
-    for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
-        if (!entry.is_regular_file(ec)) continue;
-        const std::string ext = lower(entry.path().extension().string());
-        if (ext == ".jpg" || ext == ".jpeg" || ext == ".png") images.push_back(entry.path());
+    std::error_code error;
+    if (!std::filesystem::is_directory(folder, error)) return images;
+    for (const auto& entry : std::filesystem::directory_iterator(folder, error)) {
+        if (!entry.is_regular_file(error)) continue;
+        const std::string extension = lower(entry.path().extension().string());
+        if (extension == ".jpg" || extension == ".jpeg" || extension == ".png") images.push_back(entry.path());
     }
     std::sort(images.begin(), images.end(), [&](const std::filesystem::path& a, const std::filesystem::path& b) {
-        const std::string la = lower(a.filename().string());
-        const std::string lb = lower(b.filename().string());
-        return la != lb ? la < lb : a.filename().string() < b.filename().string();
+        const std::string lowerA = lower(a.filename().string());
+        const std::string lowerB = lower(b.filename().string());
+        // Compare ignoring case; if two names differ only in case, fall back to the exact name so the
+        // order is always the same.
+        return lowerA != lowerB ? lowerA < lowerB : a.filename().string() < b.filename().string();
     });
     return images;
 }
 
+// The four "windows to other worlds" in the Relic Room, in frame order.
 const std::vector<LocationPicture>& relicRoomPictures() {
     // name, frame model, opening centre, normal (into the room), width, height, round top,
     // front offset of the photo. Their images: listPortalImages(assets/portals), in order.
@@ -204,6 +233,9 @@ const std::vector<LocationPicture>& relicRoomPictures() {
     return pictures;
 }
 
+// Compares the image's aspect ratio (width / height) with the opening's: the image keeps its
+// proportions and the side that sticks out is cropped equally on both ends.
+// Called by the demo for each portal photo, to set the picture's texture coordinates.
 PictureCrop coverPicture(float imageWidth, float imageHeight, float openingWidth, float openingHeight) {
     const bool valid = std::isfinite(imageWidth) && std::isfinite(imageHeight) && std::isfinite(openingWidth) &&
                        std::isfinite(openingHeight) && imageWidth > 0.0F && imageHeight > 0.0F &&
