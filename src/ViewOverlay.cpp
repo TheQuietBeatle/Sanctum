@@ -1,3 +1,6 @@
+// ViewOverlay.cpp
+// Layout, drawing and click hit-testing of the Top / Front / Side / Perspective buttons
+// (see ViewOverlay.hpp). Spec, View Buttons.
 #include "sanctum/ViewOverlay.hpp"
 
 #include <algorithm>
@@ -24,6 +27,8 @@ constexpr std::array<std::string_view, 4> labels{
 
 } // namespace
 
+// Lays the four buttons out left to right along the top of the window.
+// Called by draw() and viewAt(), so drawing and clicking always use the same rectangles.
 std::array<ViewButton, 4> ViewOverlay::buttons(float windowWidth) const {
     std::array<ViewButton, 4> result{};
     // Leave margins at both edges and shrink buttons only when the window is too narrow.
@@ -34,6 +39,8 @@ std::array<ViewButton, 4> ViewOverlay::buttons(float windowWidth) const {
     for (float width : desiredWidths) {
         desiredTotal += width;
     }
+    // Scale factor <= 1 applied to every button width when the window is narrower than the
+    // buttons' natural total width.
     const float shrink = desiredTotal > totalGaps
                              ? std::min(1.0F, (availableWidth - totalGaps) /
                                                    (desiredTotal - totalGaps))
@@ -49,17 +56,20 @@ std::array<ViewButton, 4> ViewOverlay::buttons(float windowWidth) const {
     return result;
 }
 
+// Called every frame by the demo's HUD code. activeView: the current camera view (highlighted).
 void ViewOverlay::draw(OverlayCanvas& canvas, float windowWidth, ViewMode activeView) const {
     // The active view gets a brighter background, and each label is centered.
     for (const ViewButton& button : buttons(windowWidth)) {
         canvas.fillRect(button.bounds,
                         button.view == activeView ? activeColor : inactiveColor);
+        // x of the text so it is centred horizontally in the button
         const float textX = button.bounds.x +
                             (button.bounds.width - canvas.measureText(button.label)) * 0.5F;
         canvas.drawText(button.label, textX, button.bounds.y + labelTopOffset, labelColor);
     }
 }
 
+// Returns the view of the button under (x, y), in window pixels, or nothing.
 std::optional<ViewMode> ViewOverlay::viewAt(float x, float y, float windowWidth) const {
     // No returned value means the pointer was outside all view buttons.
     for (const ViewButton& button : buttons(windowWidth)) {
@@ -72,6 +82,8 @@ std::optional<ViewMode> ViewOverlay::viewAt(float x, float y, float windowWidth)
     return std::nullopt;
 }
 
+// Called by the demo's mouse-button callback. Returns true if a button was clicked (and its view
+// activated); pressing Perspective while already in it toggles first / third person.
 bool ViewOverlay::handleClick(NavigationController& navigation,
                               float x, float y, float windowWidth) const {
     // Share hit-testing with viewAt, then tell the controller to activate the result.
