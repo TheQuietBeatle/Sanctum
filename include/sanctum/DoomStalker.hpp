@@ -1,3 +1,13 @@
+// DoomStalker.hpp
+// Doctor Doom (Victor von Doom) as a stalker in the Library: he always stands at one of 8
+// hand-picked spawn points, turns to face the player, and teleports to another point every
+// 16 s, when the player comes close, or when E is pressed on him. Each teleport is carried by
+// a lightning strike (StormSystem). This class holds only the logic (no OpenGL), so the tests
+// can drive it; NavigationDemoGL.cpp (initDoom(), updateDoom()) draws him, plays his audio
+// and connects the callbacks below.
+//
+// Spec, Horror: part of horror mode ("Doom stalker mode"), which turns him and the storm on.
+//
 #pragma once
 
 #include "sanctum/NavigationController.hpp"
@@ -88,6 +98,8 @@ struct DoomStalkerConfig {
     float vignettePulseStrength{0.55F}; // peak green added at the edges
 
     // Audio volumes (0..1), 3D voice attenuation distances (metres), and fade-out duration.
+    // NOTE: voiceVolume is 3.0, but AudioSystem clamps every volume to 0..1, so the voice plays at
+    // 1.0 (full volume); values above 1 have no extra effect.
     float voiceVolume{3.0F};
     float clockVolume{1.0F};
     float voiceMinDistance{3.0F};
