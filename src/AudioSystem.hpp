@@ -20,6 +20,12 @@ struct AudioSfxConfig {
     float interactVolume{0.55F};
     float sceneSwitchVolume{0.55F};
     float boundaryHitVolume{0.45F};
+    // Background music (assets/audio/...Library Fight - Alan Silvestri.mp3), looped.
+    // Raise or lower musicVolume (0..1) to make the music louder or quieter than the effects.
+    float musicVolume{0.40F};
+    // Master volume (0..1): scales EVERY sound (music, voices, effects, storm). The player changes it
+    // in the game with the - / = keys or the slider; M mutes. This is only the starting value.
+    float masterVolume{0.80F};
 };
 
 // Audio system built on miniaudio's ma_engine (MP3 decoding, 3D spatialization, looping, and
@@ -40,6 +46,13 @@ public:
     // Missing or unreadable files log a warning and are skipped without failing.
     void initEffects(const std::string& footstepsPath, const std::string& interactPath,
                      const std::string& switchPath, const std::string& boundaryPath);
+    // Loads and starts the looping background music (streamed from disk, not positioned in 3D).
+    // Call after init(). A missing file logs a warning and is skipped.
+    void initMusic(const std::string& musicPath);
+    // Music volume 0..1 (relative to the master volume). Safe to call every frame.
+    void setMusicVolume(float volume);
+    // Master volume 0..1 for everything this system plays (music, Doom, effects). 0 = silent.
+    void setMasterVolume(float volume);
     // Stops all sounds and releases the engine. Safe to call twice.
     void shutdown();
 

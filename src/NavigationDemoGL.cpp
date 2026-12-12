@@ -3847,6 +3847,88 @@ std::array<SceneButton, 2> sceneButtons(int windowWidth) {
     }};
 }
 
+// ---------------------------------------------------------------------------
+// Volume controls: mute button + master-volume slider (bottom right of the window)
+// ---------------------------------------------------------------------------
+// The starting volumes live in AudioSfxConfig (AudioSystem.hpp: masterVolume, musicVolume).
+// In the game: M = mute / unmute, - and = (or numpad - and +) = volume down / up, or click the
+// MUTE button and click / drag the slider. applyAudioVolumes() pushes the result to the sound code.
+bool gMuted = false;
+bool gDraggingVolume = false; // the left mouse button is held on the slider
+
+struct AudioControls {
+    Rect muteButton;
+    Rect slider;
+};
+
+// Where the mute button and slider sit for a window of this size (window units).
+AudioControls audioControls(int windowWidth, int windowHeight) {
+    constexpr float buttonWidth = 84.0F;
+    constexpr float sliderWidth = 150.0F;
+    constexpr float labelWidth = 96.0F; // room for "VOL 100%"
+    constexpr float gap = 10.0F;
+    constexpr float controlHeight = 28.0F;
+    const float startX = std::max(16.0F, static_cast<float>(windowWidth) - 24.0F - (buttonWidth + gap + sliderWidth + gap + labelWidth));
+    const float y = static_cast<float>(windowHeight) - 104.0F;
+    return {{startX, y, buttonWidth, controlHeight},
+            {startX + buttonWidth + gap, y, sliderWidth, controlHeight}};
+}
+
+bool insideRect(const Rect& rect, float x, float y) {
+    return x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
+}
+
+// Sets the master volume from a mouse x position over the slider (left end = 0, right end = 1).
+void setVolumeFromSlider(const Rect& slider, float mouseX) {
+    gAudioSfxConfig.masterVolume = std::clamp((mouseX - slider.x) / slider.width, 0.0F, 1.0F);
+    if (gAudioSfxConfig.masterVolume > 0.0F) gMuted = false; // moving the slider un-mutes
+}
+
+// Volume keys: changes the master volume by `delta` (e.g. +-0.1) and un-mutes.
+void changeMasterVolume(float delta) {
+    gAudioSfxConfig.masterVolume = std::clamp(gAudioSfxConfig.masterVolume + delta, 0.0F, 1.0F);
+    if (delta > 0.0F) gMuted = false;
+    std::printf("[Audio] master volume %.0f%%\n", gAudioSfxConfig.masterVolume * 100.0F);
+    std::fflush(stdout);
+}
+
+// Applies mute / master volume / music volume to every sound. Called once per frame by main().
+void applyAudioVolumes() {
+    const float master = gMuted ? 0.0F : gAudioSfxConfig.masterVolume;
+    gAudioSystem.setMasterVolume(master);
+    gAudioSystem.setMusicVolume(gAudioSfxConfig.musicVolume);
+    gStormAudio.setMasterVolume(master);
+}
+
+// Draws the mute button, the slider and the percentage. Called by buildHud().
+void drawAudioControls(int width, int height) {
+    const AudioControls controls = audioControls(width, height);
+    const Color panel{0.06F, 0.06F, 0.07F, 0.94F};
+    const Color border{0.24F, 0.24F, 0.26F, 1.0F};
+    const Color gold{0.95F, 0.76F, 0.38F, 1.0F};
+    const Color white{0.95F, 0.94F, 0.90F, 1.0F};
+
+    const Rect& button = controls.muteButton;
+    hud.quad(button.x, button.y, button.x + button.width, button.y + button.height,
+             gMuted ? Color{0.62F, 0.18F, 0.16F, 0.98F} : panel);
+    hud.outline(button, gMuted ? Color{0.95F, 0.42F, 0.38F, 1.0F} : border);
+    const char* buttonLabel = gMuted ? "MUTED" : "MUTE";
+    hud.text(buttonLabel, button.x + (button.width - HudRenderer::textWidth(buttonLabel, 1.6F)) * 0.5F, button.y + 8.0F, white, 1.6F);
+
+    const Rect& slider = controls.slider;
+    const float level = gMuted ? 0.0F : gAudioSfxConfig.masterVolume;
+    const float trackY = slider.y + slider.height * 0.5F;
+    hud.quad(slider.x, trackY - 3.0F, slider.x + slider.width, trackY + 3.0F, panel);
+    hud.outline(Rect{slider.x, trackY - 3.0F, slider.width, 6.0F}, border);
+    hud.quad(slider.x, trackY - 3.0F, slider.x + slider.width * level, trackY + 3.0F, gold);
+    const float knobX = slider.x + slider.width * level;
+    hud.quad(knobX - 4.0F, slider.y + 4.0F, knobX + 4.0F, slider.y + slider.height - 4.0F, white);
+
+    char label[24]{};
+    std::snprintf(label, sizeof(label), gMuted ? "VOL MUTED" : "VOL %.0f%%", gAudioSfxConfig.masterVolume * 100.0F);
+    hud.text(label, slider.x + slider.width + 10.0F, slider.y + 8.0F, Color{0.88F, 0.87F, 0.84F, 1.0F}, 1.6F);
+}
+
 // Text name of a view, shown in the HUD status line.
 const char* viewName(ViewMode view) {
     switch (view) {
@@ -3938,8 +4020,9 @@ void buildHud(int width, int height) {
                   "PLAYER X: %5.1f    Z: %5.1f    WALK BOUNDS: X [%.1f, %.1f]  Z [%.1f, %.1f]",
                   player.x, player.z, layout.walkMinX, layout.walkMaxX, layout.walkMinZ, layout.walkMaxZ);
     hud.text(position, 46.0F, windowHeight - 70.0F, Color{0.70F, 0.69F, 0.67F, 1.0F}, 1.5F);
-    hud.text("WASD move   |   Arrows or Right-drag look   |   Scroll zoom   |   1-4 / F1-F4 views   |   Tab rooms   |   E interact   |   H horror   |   L lights   |   N reset   |   Esc quit",
+    hud.text("WASD move   |   Arrows or Right-drag look   |   Scroll zoom   |   1-4 / F1-F4 views   |   Tab rooms   |   E interact   |   H horror   |   L lights   |   M mute   |   - / = volume   |   N reset   |   Esc quit",
              46.0F, windowHeight - 48.0F, Color{0.70F, 0.69F, 0.67F, 1.0F}, 1.5F);
+    drawAudioControls(width, height);
     hud.text("Click the view or room buttons. OpenGL 3.3 renderer with Assimp models (assets/models) and textured stone.",
              46.0F, windowHeight - 26.0F, Color{0.52F, 0.51F, 0.50F, 1.0F}, 1.5F);
 }
@@ -4189,6 +4272,15 @@ void onKey(GLFWwindow* window, int key, int /*scancode*/, int action, int /*mods
         std::printf("Exposure %.2f\n", gExposure);
         std::fflush(stdout);
         break;
+    case GLFW_KEY_M:
+        gMuted = !gMuted;
+        std::printf("[Audio] %s\n", gMuted ? "muted" : "unmuted");
+        std::fflush(stdout);
+        break;
+    case GLFW_KEY_MINUS:
+    case GLFW_KEY_KP_SUBTRACT: changeMasterVolume(-0.1F); break;
+    case GLFW_KEY_EQUAL:
+    case GLFW_KEY_KP_ADD: changeMasterVolume(0.1F); break;
     case GLFW_KEY_ESCAPE: glfwSetWindowShouldClose(window, GLFW_TRUE); break;
     default: break;
     }
@@ -4245,6 +4337,10 @@ void onMouseButton(GLFWwindow* window, int button, int action, int /*mods*/) {
         }
         return;
     }
+    if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE) {
+        gDraggingVolume = false;
+        return;
+    }
     if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS || gRightMouseHeld) {
         return;
     }
@@ -4259,6 +4355,16 @@ void onMouseButton(GLFWwindow* window, int button, int action, int /*mods*/) {
     glfwGetWindowSize(window, &width, &height);
     const auto x = static_cast<float>(cursorX);
     const auto y = static_cast<float>(cursorY);
+    const AudioControls audio = audioControls(width, height);
+    if (insideRect(audio.muteButton, x, y)) {
+        gMuted = !gMuted;
+        return;
+    }
+    if (insideRect(audio.slider, x, y)) {
+        gDraggingVolume = true; // dragging continues in onCursorPos()
+        setVolumeFromSlider(audio.slider, x);
+        return;
+    }
     if (!navigation.hasCameraOverride() && viewOverlay.handleClick(navigation, x, y, static_cast<float>(width))) {
         return;
     }
@@ -4279,7 +4385,14 @@ void onMouseButton(GLFWwindow* window, int button, int action, int /*mods*/) {
 
 // GLFW cursor callback: while mouse look is on, sends how far the mouse moved since the last
 // call to the navigation controller, which turns the camera.
-void onCursorPos(GLFWwindow* /*window*/, double xpos, double ypos) {
+void onCursorPos(GLFWwindow* window, double xpos, double ypos) {
+    if (gDraggingVolume) { // left button held on the volume slider
+        int width = 0;
+        int height = 0;
+        glfwGetWindowSize(window, &width, &height);
+        setVolumeFromSlider(audioControls(width, height).slider, static_cast<float>(xpos));
+        return;
+    }
     if (!gRightMouseHeld) {
         gHasLastCursor = false;
         return;
@@ -4397,6 +4510,7 @@ int main(int argc, char* argv[]) {
     hud.init();
     gStormAudio.init(assetPath("audio/jci-21-rain-and-thunder-sfx-12820.mp3"));
     gAudioSystem.init(assetPath("audio/doomsquotes"), assetPath("audio/ticking clock.mp3"));
+    gAudioSystem.initMusic(assetPath("audio/SpotiDownloader.com - Library Fight - Alan Silvestri.mp3"));
     gAudioSystem.initEffects(assetPath("audio/sfx/footsteps.mp3"), assetPath("audio/sfx/interact.mp3"),
                              assetPath("audio/sfx/scene_switch.mp3"), assetPath("audio/sfx/boundary_hit.mp3"));
     {
@@ -4460,6 +4574,7 @@ int main(int argc, char* argv[]) {
                                 gAudioSfxConfig.footstepsVolume);
         playerRig.pose(playerMotion.walk, playerMotion.phase, gTime);
         updateDoom(std::min(deltaSeconds, 0.1F));
+        applyAudioVolumes(); // mute + master + music volume
         renderFrame(window);
         glfwSwapBuffers(window); // show the finished frame (double buffering)
     }

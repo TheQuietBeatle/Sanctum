@@ -31,6 +31,8 @@ public:
     // The rain loop's volume, and whether the storm is heard at all (false outside the
     // Library: rain and claps fade out). Call every frame.
     void update(float rainVolume, bool audible);
+    // Master volume 0..1 (the game's volume slider / mute); multiplies everything the storm plays.
+    void setMasterVolume(float volume);
 
 private:
     struct Impl;

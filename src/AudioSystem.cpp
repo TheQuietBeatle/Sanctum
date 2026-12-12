@@ -138,6 +138,8 @@ struct AudioSystem::Impl {
     EffectSound interactSfx;
     EffectSound sceneSwitchSfx;
     EffectSound boundarySfx;
+    // The looping background music (a long file, so it is streamed instead of decoded up front).
+    EffectSound music;
     bool walkingActive{false};
 
     // Loads one gameplay effect file into `target` (2D, optionally looping). A missing or broken file
@@ -355,6 +357,39 @@ void AudioSystem::initEffects(const std::string& footstepsPath, const std::strin
     impl_->loadEffect(impl_->boundarySfx, boundaryPath, "boundary hit", false);
 }
 
+// Starts the looping background music. The file is long, so it is streamed from disk
+// (MA_SOUND_FLAG_STREAM) and is 2D (no spatialization). Called once by main() after init().
+void AudioSystem::initMusic(const std::string& musicPath) {
+    if (!impl_->running) return;
+    const std::filesystem::path path(musicPath);
+    std::error_code error;
+    if (!std::filesystem::exists(path, error)) {
+        std::printf("[Audio] WARNING: background music not found: %s\n", musicPath.c_str());
+        return;
+    }
+    const ma_uint32 flags = MA_SOUND_FLAG_STREAM | MA_SOUND_FLAG_NO_SPATIALIZATION;
+    if (initSoundFromPath(&impl_->engine, path, flags, &impl_->music.sound) != MA_SUCCESS) {
+        std::printf("[Audio] WARNING: could not load background music: %s\n", musicPath.c_str());
+        return;
+    }
+    impl_->music.initialized = true;
+    ma_sound_set_looping(&impl_->music.sound, MA_TRUE);
+    ma_sound_start(&impl_->music.sound);
+    std::printf("[Audio] Background music playing (looped): %s\n", path.filename().string().c_str());
+}
+
+// Music loudness 0..1 (multiplied by the master volume by the engine).
+void AudioSystem::setMusicVolume(float volume) {
+    if (!impl_->running || !impl_->music.initialized) return;
+    ma_sound_set_volume(&impl_->music.sound, std::clamp(volume, 0.0F, 1.0F));
+}
+
+// Master volume 0..1: the miniaudio engine multiplies every sound it mixes by this value.
+void AudioSystem::setMasterVolume(float volume) {
+    if (!impl_->running) return;
+    ma_engine_set_volume(&impl_->engine, std::clamp(volume, 0.0F, 1.0F));
+}
+
 // Stops and releases every sound, then the engine (sounds must be released before the engine).
 // Called by the destructor and at the end of main().
 void AudioSystem::shutdown() {
@@ -363,7 +398,7 @@ void AudioSystem::shutdown() {
     impl_->activeClock.reset();
     impl_->quotes.clear();
     for (Impl::EffectSound* effect :
-         {&impl_->footsteps, &impl_->interactSfx, &impl_->sceneSwitchSfx, &impl_->boundarySfx}) {
+         {&impl_->footsteps, &impl_->interactSfx, &impl_->sceneSwitchSfx, &impl_->boundarySfx, &impl_->music}) {
         if (effect->initialized) {
             ma_sound_stop(&effect->sound);
             ma_sound_uninit(&effect->sound);

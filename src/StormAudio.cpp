@@ -72,6 +72,7 @@ struct StormAudio::Impl {
     float rainTarget{0.0F};
     float rainLevel{0.0F};
     float masterTarget{0.0F};
+    float userVolume{1.0F}; // the player's master volume / mute (guarded by the mutex)
     float masterLevel{0.0F};
 
     std::mt19937 rng{std::random_device{}()};
@@ -107,8 +108,8 @@ struct StormAudio::Impl {
                 if (++voice.position >= sound.size() / channels) voice.active = false;
             }
             // Clamp to the valid sample range [-1, 1], so overlapping claps cannot overflow.
-            out[frame * channels] = std::clamp(left * masterLevel, -1.0F, 1.0F);
-            out[frame * channels + 1] = std::clamp(right * masterLevel, -1.0F, 1.0F);
+            out[frame * channels] = std::clamp(left * masterLevel * userVolume, -1.0F, 1.0F);
+            out[frame * channels + 1] = std::clamp(right * masterLevel * userVolume, -1.0F, 1.0F);
         }
     }
 
@@ -237,6 +238,13 @@ void StormAudio::update(float rainVolume, bool audible) {
     if (!audible && impl_->masterLevel < 0.01F) {
         for (Impl::Voice& voice : impl_->voices) voice.active = false;
     }
+}
+
+// Sets the player's master volume (0 = muted). Called every frame by main().
+void StormAudio::setMasterVolume(float volume) {
+    if (!impl_->running) return;
+    const std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->userVolume = std::clamp(volume, 0.0F, 1.0F);
 }
 
 } // namespace sanctum

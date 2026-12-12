@@ -91,3 +91,4 @@ original sources are not recorded here: add them before publishing the project.
 | `assets/audio/sfx/interact.mp3` | Both scenes (E interaction sound effect) | source: added by team, check licence | Check licence before publishing |
 | `assets/audio/sfx/scene_switch.mp3` | Both scenes (Tab / room button scene switch sound) | source: added by team, check licence | Check licence before publishing |
 | `assets/audio/sfx/boundary_hit.mp3` | Both scenes (boundary / obstacle contact thud) | source: added by team, check licence | Check licence before publishing |
+| `assets/audio/SpotiDownloader.com - Library Fight - Alan Silvestri.mp3` | Both scenes (looping background music) | "Library Fight" by Alan Silvestri | Copyrighted; check licence before publishing |
