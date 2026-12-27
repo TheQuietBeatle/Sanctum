@@ -101,5 +101,4 @@ Lines at HEAD that each author last changed (`git blame` on `src`, `include`, `t
 - Several models are licensed for non-commercial use only.
 - No licence file for the code.
 - `src/NavigationDemoGL.cpp` is about 4,600 lines; splitting it into renderer, input and game-state files is a sensible next step (my suggestion, not a recorded TODO).
-- Uncommitted work: a wooden table being added to the Relic Room (`src/SceneModels.cpp`). [VERIFY whether to keep it]
 - Public repo link: [VERIFY that `github.com/TheQuietBeatle/Sanctum` is public and ready]
