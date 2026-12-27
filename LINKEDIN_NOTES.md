@@ -81,8 +81,6 @@ Lines at HEAD that each author last changed (`git blame` on `src`, `include`, `t
 
 ## Screenshots to attach
 
-The screenshots are not committed yet.
-
 1. `docs/screenshots/01-relic-interaction.png`: the brightest and clearest image; shows interaction, lighting and the glowing spell circle. Use it first.
 2. `docs/screenshots/03-doom-stalker.png`: tells the horror-mode story. It is dark, so check it on a phone.
 3. `docs/screenshots/05-relic-room.png`: shows the scale of the environment. `04-lightning-storm.png` is the alternative.
